@@ -1,6 +1,10 @@
-# lumix-g7
+# lumix-g7-control
 
-`lumix-g7` is an experimental Python library for controlling a Panasonic
+<p align="center">
+  <img src="images/logo.png" alt="lumix-g7-control logo" width="420">
+</p>
+
+`lumix-g7-control` is an experimental Python library for controlling a Panasonic
 Lumix DMC-G7 over Wi-Fi through the camera's `cam.cgi` interface.
 
 The current API covers connection management, camera state, ISO, shutter
@@ -193,64 +197,7 @@ camera.set_shutter_speed("2s")        # 2 s
 camera.set_shutter_speed("2560/256")  # 1/1000 s
 ```
 
-These are the 54 values accepted by the setter:
-
-| Display | Meaning | Panasonic raw |
-|---|---|---|
-| `"4000"` | 1/4000 s | `3072/256` |
-| `"3200"` | 1/3200 s | `2987/256` |
-| `"2500"` | 1/2500 s | `2902/256` |
-| `"2000"` | 1/2000 s | `2816/256` |
-| `"1600"` | 1/1600 s | `2731/256` |
-| `"1300"` | 1/1300 s | `2646/256` |
-| `"1000"` | 1/1000 s | `2560/256` |
-| `"800"` | 1/800 s | `2475/256` |
-| `"640"` | 1/640 s | `2390/256` |
-| `"500"` | 1/500 s | `2304/256` |
-| `"400"` | 1/400 s | `2219/256` |
-| `"320"` | 1/320 s | `2134/256` |
-| `"250"` | 1/250 s | `2048/256` |
-| `"200"` | 1/200 s | `1963/256` |
-| `"160"` | 1/160 s | `1878/256` |
-| `"125"` | 1/125 s | `1792/256` |
-| `"100"` | 1/100 s | `1707/256` |
-| `"80"` | 1/80 s | `1622/256` |
-| `"60"` | 1/60 s | `1536/256` |
-| `"50"` | 1/50 s | `1451/256` |
-| `"40"` | 1/40 s | `1366/256` |
-| `"30"` | 1/30 s | `1280/256` |
-| `"25"` | 1/25 s | `1195/256` |
-| `"20"` | 1/20 s | `1110/256` |
-| `"15"` | 1/15 s | `1024/256` |
-| `"13"` | 1/13 s | `939/256` |
-| `"10"` | 1/10 s | `854/256` |
-| `"8"` | 1/8 s | `768/256` |
-| `"6"` | 1/6 s | `683/256` |
-| `"5"` | 1/5 s | `598/256` |
-| `"4"` | 1/4 s | `512/256` |
-| `"3.2"` | 1/3.2 s | `427/256` |
-| `"2.5"` | 1/2.5 s | `342/256` |
-| `"2"` | 1/2 s | `256/256` |
-| `"1.6"` | 1/1.6 s | `171/256` |
-| `"1.3"` | 1/1.3 s | `86/256` |
-| `"1"` | 1 s | `0/256` |
-| `"1.3s"` | 1.3 s | `-85/256` |
-| `"1.6s"` | 1.6 s | `-170/256` |
-| `"2s"` | 2 s | `-256/256` |
-| `"2.5s"` | 2.5 s | `-341/256` |
-| `"3.2s"` | 3.2 s | `-426/256` |
-| `"4s"` | 4 s | `-512/256` |
-| `"5s"` | 5 s | `-682/256` |
-| `"6s"` | 6 s | `-768/256` |
-| `"8s"` | 8 s | `-853/256` |
-| `"10s"` | 10 s | `-938/256` |
-| `"13s"` | 13 s | `-1024/256` |
-| `"15s"` | 15 s | `-1109/256` |
-| `"20s"` | 20 s | `-1194/256` |
-| `"25s"` | 25 s | `-1280/256` |
-| `"30s"` | 30 s | `-1365/256` |
-| `"40s"` | 40 s | `-1450/256` |
-| `"50s"` | 50 s | `-1536/256` |
+The setter accepts 54 values from 1/4000 s through 50 s. The complete raw/display mapping is in the [shutter speed reference table](docs/GUIDE.md#shutter-speed-reference-table).
 
 The tested G7 does not actually apply shutter speeds faster than 1/4000.
 Requests for 1/5000 through 1/16000 can be echoed by the protocol while the
@@ -280,34 +227,7 @@ automatically.
 | raw key string | `"1280"` |
 | Panasonic fraction | `"1280/256"` |
 
-The library knows these 24 aperture keys:
-
-| f-number | Raw key | Panasonic value |
-|---|---|---|
-| f/1.7 | `392` | `392/256` |
-| f/1.8 | `427` | `427/256` |
-| f/2.0 | `512` | `512/256` |
-| f/2.2 | `598` | `598/256` |
-| f/2.5 | `683` | `683/256` |
-| f/2.8 | `768` | `768/256` |
-| f/3.2 | `854` | `854/256` |
-| f/3.5 | `938` | `938/256` |
-| f/4.0 | `1024` | `1024/256` |
-| f/4.5 | `1110` | `1110/256` |
-| f/5.0 | `1195` | `1195/256` |
-| f/5.6 | `1280` | `1280/256` |
-| f/6.3 | `1366` | `1366/256` |
-| f/7.1 | `1451` | `1451/256` |
-| f/8 | `1536` | `1536/256` |
-| f/9 | `1622` | `1622/256` |
-| f/10 | `1707` | `1707/256` |
-| f/11 | `1792` | `1792/256` |
-| f/13 | `1878` | `1878/256` |
-| f/14 | `1963` | `1963/256` |
-| f/16 | `2048` | `2048/256` |
-| f/18 | `2134` | `2134/256` |
-| f/20 | `2219` | `2219/256` |
-| f/22 | `2304` | `2304/256` |
+The library knows 24 aperture keys from f/1.7 through f/22. The complete key mapping is in the [aperture reference table](docs/GUIDE.md#aperture-reference-table).
 
 This table describes the values known to the protocol implementation, not
 what every lens can physically use. The mounted lens and current focal
@@ -567,7 +487,7 @@ main hardware tests were:
 | Capture | Single capture physically verified; Wi-Fi file availability was not immediate. |
 | MF assist | Tested commands were rejected by this G7 and are not part of the public API. |
 
-Lower-level protocol observations are documented in `docs/USAGE.md`.
+Lower-level protocol observations are documented in `docs/GUIDE.md`.
 
 ## Protocol sources and reverse engineering
 
@@ -625,7 +545,7 @@ The test suite is mocked and does not contact a camera.
 src/lumix_g7/       library
 tests/              mocked unit tests
 examples/           usage examples
-docs/USAGE.md       protocol notes and verified G7 behavior
+docs/GUIDE.md       user guide and verified G7 behavior
 ```
 
 ## License
