@@ -174,6 +174,10 @@ uv run python -m unittest discover -s tests
 The suite is fully mocked: no camera is needed and no network access
 is performed.
 
+## License
+
+Licensed under the Apache License 2.0. See [LICENSE](LICENSE).
+
 ## Project layout
 
 ```
