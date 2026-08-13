@@ -124,6 +124,10 @@ camera.trigger_one_shot_autofocus()
 Runs a momentary AF without changing focus or AF mode. Sent once, no
 automatic retries.
 
+> `close_focus_assist()` exists in the API but is **experimental and
+> unverified**: on our G7 the underlying `asst_disp off` command was
+> rejected by the camera (`err_reject`). It is a candidate for removal.
+
 ### Capture
 
 ```python
@@ -136,7 +140,9 @@ is uncertain**: the camera may have taken the photo anyway. **Never
 retry `capture()` automatically.**
 
 The photo file is written asynchronously and may not appear immediately
-in the Wi-Fi file listing (which can be cached and lag by minutes). With
+in the Wi-Fi file listing (which can be cached and lag by minutes). A
+download timeout **does not mean the shot failed**: the camera may have
+taken the photo even if the file is not yet visible. With
 `raw_fine` the G7 produces a **JPEG + RW2 pair sharing the same file
 number**. See `examples/capture_photo.py` for a complete shot + download
 workflow.

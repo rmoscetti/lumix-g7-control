@@ -230,7 +230,13 @@ Regola pratica: dopo `set_white_balance(...)`, rileggere sempre con
   fuoco della fotocamera (es. richiesta 750,500 → confermata 703,500).
   La posizione confermata è in `FocusPosition.confirmed_x/confirmed_y`.
 - `trigger_one_shot_autofocus()`: AF puntuale momentaneo, solo in MF.
-- `close_focus_assist()`: chiude l'ingrandimento dell'assistente di MF.
+- `close_focus_assist()`: **SPERIMENTALE / NON VERIFICATO**. Invia
+  `cam.cgi?mode=camctrl&type=asst_disp&value=off&value2=mf_asst/0/0`,
+  comando derivato da una libreria Panasonic di terze parti per un corpo
+  macchina diverso (DC2702). Sulla nostra G7 (D2.80) la G7 ha risposto
+  `err_reject` (e anche `asst_disp pinp` è stato rifiutato); nessun
+  effetto visibile osservato. Mantenuto in API solo per futura verifica —
+  candidato alla rimozione.
 
 ## Scatto fotografico
 

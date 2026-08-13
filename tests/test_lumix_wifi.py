@@ -980,7 +980,7 @@ class LumixCameraTests(unittest.TestCase):
         self.assertEqual(nominal.f_number, 5.6)
         self.assertEqual(fallback.f_number, 4.1)
 
-    def test_close_focus_assist_uses_verified_command_once(self) -> None:
+    def test_close_focus_assist_sends_asst_disp_off_once(self) -> None:
         session = connected_session()
         session.fallback = None
         session.responses.append(make_response("ok,0,0"))

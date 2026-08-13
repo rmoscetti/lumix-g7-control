@@ -723,7 +723,10 @@ class LumixCamera:
     def close_focus_assist(self) -> CommandResult:
         """Close the MF assist (magnified) screen left open after focusing.
 
-        Sends the verified asst_disp-off command; the camera may reply
+        EXPERIMENTAL / UNVERIFIED on the DMC-G7: on our unit (firmware
+        D2.80) the ``asst_disp off`` CGI was answered with ``err_reject``
+        and never produced a visible effect, so this method is kept only
+        as a candidate for future investigation. The camera may reply
         with either CSV or XML, both are accepted.
         """
         response = self._write(

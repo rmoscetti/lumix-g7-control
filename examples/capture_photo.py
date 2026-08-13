@@ -47,7 +47,8 @@ def download_newest_photo(camera: LumixCamera) -> str | None:
                     return name
         print(f"file not available yet, retrying ({attempt}/{DOWNLOAD_TRIES})...")
         time.sleep(DOWNLOAD_SPACING)
-    print("no new file appeared within the timeout")
+    print("no new file appeared within the timeout - the capture may still "
+          "have succeeded, check the camera screen or try the download again later")
     return None
 
 
