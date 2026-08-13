@@ -1,0 +1,33 @@
+# Python environments
+.venv/
+venv/
+env/
+
+# Python caches and tooling caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+
+# Build artifacts
+dist/
+build/
+
+# Real-camera test logs and downloaded photos
+*.log
+*.JPG
+*.RW2
+
+# Reverse-engineering scratch / session dumps
+session-ses_*.md
+dump/
+tmp/
+
+# OpenCode local tooling
+.opencode/
+
+# OS noise
+Thumbs.db
+.DS_Store
