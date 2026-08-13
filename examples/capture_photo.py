@@ -24,7 +24,16 @@ from lumix_g7 import LumixCamera
 
 CAMERA_HOST = "192.168.54.1"
 BINARY_BASE = f"http://{CAMERA_HOST}:50001"
-LAST_KNOWN_NUMBER = 200  # newest file number on the SD card before this run
+# LAST_KNOWN_NUMBER is the newest file number on the SD card BEFORE this
+# run (e.g. 200 if the last photo on the card is DO1000200.JPG). The
+# download helper only guesses new names upward from here: the Panasonic
+# listing is unreliable, so this simple approach needs a manual starting
+# point. UPDATE THIS VALUE to the newest number on your SD card before
+# running. It is only a limitation of this example's download method:
+# capture() itself works without it, and a download timeout does NOT mean
+# the shot failed - never send a second capture() just because the file
+# is slow to appear.
+LAST_KNOWN_NUMBER = 200
 DOWNLOAD_TRIES = 9       # 9 attempts * 10s spacing = max ~90s wait
 DOWNLOAD_SPACING = 10.0
 

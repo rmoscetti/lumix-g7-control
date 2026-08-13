@@ -124,10 +124,6 @@ camera.trigger_one_shot_autofocus()
 Runs a momentary AF without changing focus or AF mode. Sent once, no
 automatic retries.
 
-> `close_focus_assist()` exists in the API but is **experimental and
-> unverified**: on our G7 the underlying `asst_disp off` command was
-> rejected by the camera (`err_reject`). It is a candidate for removal.
-
 ### Capture
 
 ```python

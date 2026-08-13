@@ -980,67 +980,6 @@ class LumixCameraTests(unittest.TestCase):
         self.assertEqual(nominal.f_number, 5.6)
         self.assertEqual(fallback.f_number, 4.1)
 
-    def test_close_focus_assist_sends_asst_disp_off_once(self) -> None:
-        session = connected_session()
-        session.fallback = None
-        session.responses.append(make_response("ok,0,0"))
-        camera = camera_for(session)
-        self.addCleanup(camera.close)
-        camera.connect()
-
-        result = camera.close_focus_assist()
-
-        self.assertEqual(result.operation, "close_focus_assist")
-        self.assertEqual(result.result, "ok")
-        self.assertEqual(result.raw_response, "ok,0,0")
-        self.assertEqual(
-            session.calls[-1],
-            {
-                "mode": "camctrl",
-                "type": "asst_disp",
-                "value": "off",
-                "value2": "mf_asst/0/0",
-            },
-        )
-
-    def test_close_focus_assist_accepts_xml_ok_response(self) -> None:
-        session = connected_session()
-        session.fallback = None
-        session.responses.append(make_response(OK_XML))
-        camera = camera_for(session)
-        self.addCleanup(camera.close)
-        camera.connect()
-
-        result = camera.close_focus_assist()
-
-        self.assertEqual(result.result, "ok")
-        self.assertEqual(result.raw_response, OK_XML)
-
-    def test_close_focus_assist_never_retries_timeout(self) -> None:
-        session = connected_session()
-        session.fallback = None
-        session.responses.append(requests.Timeout("ambiguous physical result"))
-        camera = camera_for(session, read_retries=2)
-        self.addCleanup(camera.close)
-        camera.connect()
-
-        with self.assertRaises(LumixTimeoutError):
-            camera.close_focus_assist()
-
-        self.assertEqual(
-            session.calls.count(
-                {
-                    "mode": "camctrl",
-                    "type": "asst_disp",
-                    "value": "off",
-                    "value2": "mf_asst/0/0",
-                }
-            ),
-            1,
-        )
-        self.assertEqual(camera.last_error.operation, "close_focus_assist")
-        self.assertEqual(camera.last_error.attempt, 1)
-
     def test_set_focus_position_sends_trace_gesture_and_parses_confirmed_position(
         self,
     ) -> None:

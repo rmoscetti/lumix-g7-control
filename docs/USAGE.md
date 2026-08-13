@@ -230,13 +230,14 @@ Regola pratica: dopo `set_white_balance(...)`, rileggere sempre con
   fuoco della fotocamera (es. richiesta 750,500 → confermata 703,500).
   La posizione confermata è in `FocusPosition.confirmed_x/confirmed_y`.
 - `trigger_one_shot_autofocus()`: AF puntuale momentaneo, solo in MF.
-- `close_focus_assist()`: **SPERIMENTALE / NON VERIFICATO**. Invia
-  `cam.cgi?mode=camctrl&type=asst_disp&value=off&value2=mf_asst/0/0`,
-  comando derivato da una libreria Panasonic di terze parti per un corpo
-  macchina diverso (DC2702). Sulla nostra G7 (D2.80) la G7 ha risposto
-  `err_reject` (e anche `asst_disp pinp` è stato rifiutato); nessun
-  effetto visibile osservato. Mantenuto in API solo per futura verifica —
-  candidato alla rimozione.
+- Nota storica — comando MF Assist **rimosso** dall'API: `asst_disp` con
+  `value=off` e `value=pinp` (`cam.cgi?mode=camctrl&type=asst_disp&value=off|pinp&value2=mf_asst/0/0`)
+  e `mf_assist` sono stati provati sulla nostra G7 (D2.80) e la camera ha
+  risposto rispettivamente `err_reject` (entrambi gli `asst_disp`) e
+  `err_non_support` (`mf_assist`); nessun effetto visibile. Derivavano da
+  una libreria Panasonic di terze parti per un corpo diverso (DC2702).
+  La prova è registrata in `tools/probes/asst_disp_g7.py` ed
+  `e2e_focus_g7.py` (ora via CGI grezzo via `_transport`).
 
 ## Scatto fotografico
 

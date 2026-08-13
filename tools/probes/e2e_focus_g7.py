@@ -1,7 +1,10 @@
 """End-to-end focus position probe using the public lumix_g7 API.
 
 Sequence (single run, no retries): set_focus_position(750, 750) ->
-trigger_one_shot_autofocus() -> close_focus_assist().
+trigger_one_shot_autofocus(). Then the MF-assist-close CGI is sent raw
+via _transport (not a public API): it was removed from the library
+because the G7 answers err_reject to asst_disp off/pinp and
+err_non_support to mf_assist.
 """
 
 from __future__ import annotations
@@ -48,15 +51,20 @@ def probe_e2e_focus(x: int, y: int) -> None:
             "oneshot_af result=%s raw=%r", autofocus.result, autofocus.raw_response
         )
         try:
-            closed = camera.close_focus_assist()
+            closed = camera._transport.request(
+                "camctrl",
+                operation="asst_disp_off",
+                params={"type": "asst_disp", "value": "off", "value2": "mf_asst/0/0"},
+                csv_results={"ok", "err_reject"},
+            )
             LOGGER.info(
-                "close_focus_assist result=%s raw=%r",
+                "asst_disp_off result=%s raw=%r",
                 closed.result,
                 closed.raw_response,
             )
         except LumixError as exc:
             LOGGER.warning(
-                "close_focus_assist rejected result=%s raw=%r error=%s",
+                "asst_disp_off rejected result=%s raw=%r error=%s",
                 getattr(exc, "result", None),
                 getattr(exc, "raw_response", None),
                 exc,

@@ -720,27 +720,6 @@ class LumixCamera:
         )
         return self._command_result(response)
 
-    def close_focus_assist(self) -> CommandResult:
-        """Close the MF assist (magnified) screen left open after focusing.
-
-        EXPERIMENTAL / UNVERIFIED on the DMC-G7: on our unit (firmware
-        D2.80) the ``asst_disp off`` CGI was answered with ``err_reject``
-        and never produced a visible effect, so this method is kept only
-        as a candidate for future investigation. The camera may reply
-        with either CSV or XML, both are accepted.
-        """
-        response = self._write(
-            "camctrl",
-            "close_focus_assist",
-            {
-                "type": "asst_disp",
-                "value": "off",
-                "value2": "mf_asst/0/0",
-            },
-            csv_results=TRACE_RESULTS,
-        )
-        return self._command_result(response)
-
     def set_focus_position(self, x: int, y: int) -> FocusPosition:
         """Position the AF area on the G7 via the touch_trace gesture.
 
