@@ -1,7 +1,13 @@
 # lumix-g7-control
 
 <p align="center">
-  <img src="images/logo.png" alt="lumix-g7-control logo" width="420">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="images/logo-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="images/logo-light.png">
+    <img src="images/logo-light.png"
+         alt="lumix-g7-control logo"
+         width="620">
+  </picture>
 </p>
 
 `lumix-g7-control` is an experimental Python library for controlling a Panasonic
