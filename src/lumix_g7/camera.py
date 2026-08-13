@@ -113,7 +113,9 @@ PICTURE_QUALITY_VALUES = frozenset(
 )
 
 #: Simple white balance presets declared by the G7 allmenu
-#: (``setsetting&type=whitebalance``). ``white_set1..4``, ``color_temp``
+#: (``setsetting&type=whitebalance``). ``color_temp`` is NOT accepted as
+#: a direct preset by ``set_white_balance()``; Kelvin white balance is
+#: supported through ``set_white_balance_temperature()``. ``white_set1..4``
 #: and the fine adjustment are declared too but not supported yet.
 WHITE_BALANCE_PRESETS = frozenset(
     {"auto", "daylight", "cloudy", "shade", "halogen", "flash"}
@@ -360,7 +362,7 @@ class LumixCamera:
             if value not in ISO_SENSITIVITIES:
                 raise ValueError(
                     f"ISO {value} is not declared by the DMC-G7 allmenu; "
-                    f"choose from {sorted(ISO_SENSITIVITIES)} or auto/i_iso"
+                    f"choose from {sorted(ISO_SENSITIVITIES)} or auto"
                 )
             raw_value = str(value)
         elif isinstance(value, str):
@@ -372,16 +374,16 @@ class LumixCamera:
                 except ValueError:
                     raise ValueError(
                         f"ISO {value!r} is not supported; use a declared "
-                        "sensitivity or auto/i_iso"
+                        "sensitivity or auto"
                     ) from None
                 if sensitivity not in ISO_SENSITIVITIES:
                     raise ValueError(
                         f"ISO {value} is not declared by the DMC-G7 allmenu; "
-                        f"choose from {sorted(ISO_SENSITIVITIES)} or auto/i_iso"
+                        f"choose from {sorted(ISO_SENSITIVITIES)} or auto"
                     )
-                raw_value = value
+                raw_value = str(sensitivity)
         else:
-            raise TypeError("value must be an int sensitivity or auto/i_iso")
+            raise TypeError("value must be an int sensitivity or auto")
         response = self._write(
             "setsetting",
             "set_iso",
@@ -414,6 +416,8 @@ class LumixCamera:
         returned ``CommandResult`` and re-read with
         :meth:`get_shutter_speed` to confirm the value actually applied.
         """
+        if not isinstance(value, str):
+            raise TypeError("value must be a shutter speed string")
         raw_value = SHUTTER_RAW_BY_DISPLAY.get(value, value)
         if raw_value not in SHUTTER_DISPLAY_BY_RAW:
             raise ValueError(
@@ -571,9 +575,12 @@ class LumixCamera:
         - ``"halogen"``;
         - ``"flash"``.
 
-        ``white_set1`` .. ``white_set4``, ``color_temp`` (Kelvin) and the
-        fine adjustment option are NOT accepted yet (future work).
-        Unknown values raise ``ValueError``. Sends a single
+        ``white_set1`` .. ``white_set4`` and the fine adjustment option
+        are NOT accepted (future work). ``color_temp`` is NOT accepted
+        as a direct preset by ``set_white_balance()``; Kelvin white
+        balance is supported through
+        ``set_white_balance_temperature()``. Unknown values raise
+        ``ValueError``. Sends a single
         ``setsetting`` without automatic retries; re-read with
         ``get_setting("whitebalance")`` to confirm the applied value.
         """
@@ -643,20 +650,20 @@ class LumixCamera:
     def capture(self) -> CommandResult:
         """Take one photo.
 
-        Sends ``camcmd&value=capture`` **exactly once** and returns when
-        the Panasonic CGI replies ``ok``. The library does NOT wait for
-        the photo file to appear on the SD card (the Wi-Fi listing can
-        lag by minutes and the file may only become visible after a
-        delay) and does NOT poll the file system.
+        Sends ``camcmd&value=capture`` exactly once and is never
+        retried; it returns when the Panasonic CGI replies ``ok``. The
+        CGI response does not imply the file is already available: the
+        library does not wait for the photo file or poll the file
+        system, and on the tested G7 Wi-Fi content discovery/listing
+        was observed to lag significantly.
 
-        The command is **not idempotent**: every accepted command is one
-        physical shot, and the shot itself is asynchronous — the CGI
-        response may arrive before the file is readable. If the response
-        is lost (timeout or connection failure) a
+        The command is not idempotent: every accepted command is one
+        physical shot. If the response is lost (timeout or connection
+        failure) or unparseable (invalid XML or a missing ``<result>``),
         ``LumixCaptureUncertainError`` is raised: the camera may or may
-        not have taken the photo, and the caller must NOT blindly resend
-        ``capture()`` (a second shot could result). Verify the physical
-        outcome (shutter/display) or the photo files first.
+        not have taken the photo, so the command must not be blindly
+        resent. An explicit Panasonic ``err_*`` reply raises
+        ``LumixCameraError`` instead.
         """
         self._require_connected()
         try:
@@ -676,6 +683,16 @@ class LumixCamera:
                 duration_seconds=exc.duration_seconds,
                 cause=exc,
                 http_status=exc.http_status,
+                raw_response=exc.raw_response,
+            ) from exc
+        except LumixProtocolError as exc:
+            self._record_error("capture", exc, heartbeat=False, attempt=1)
+            raise LumixCaptureUncertainError(
+                "capture",
+                "capture response unparseable: the camera may still have "
+                "taken the photo; the outcome on the camera is unknown, "
+                "do not retry capture() automatically",
+                cause=exc,
                 raw_response=exc.raw_response,
             ) from exc
         except LumixError as exc:
@@ -723,15 +740,16 @@ class LumixCamera:
     def set_focus_position(self, x: int, y: int) -> FocusPosition:
         """Position the AF area on the G7 via the touch_trace gesture.
 
-        Coordinates are thousandths of frame width/height, origin top
-        left (0..1000, verified on DMC-G7 firmware D2.80). Requires the
-        physical focus selector to be on MF; the camera echoes the
-        nearest grid-aligned position in the final response.
+        Coordinates are Panasonic raw protocol units in the 0..1000 range,
+        origin top left (verified on DMC-G7 firmware D2.80); 0 and 1000
+        are not directly reachable AF points. Requires the physical
+        focus selector to be on MF; the camera echoes the nearest
+        grid-aligned position in the final response.
 
         Verified settable area (grid sweep, D2.80): X in 296..703 and
-        Y in 278..721 (thousandths). Values outside are accepted but
+        Y in 278..721 (raw units). Values outside are accepted but
         clamped by the camera to the nearest reachable edge; inside the
-        range the mapping is ~1:1 with +/-1 thousandth rounding (e.g.
+        range the mapping is ~1:1 with +/-1 raw unit rounding (e.g.
         400/500 is echoed as 399/500, 550 as 549). The focus point does
         not reach the frame edges because it is the center of the fixed
         size 1-area box. Occasional isolated ``err_reject`` responses
@@ -789,8 +807,6 @@ class LumixCamera:
                 self._connection_state = ConnectionState.DISCONNECTED
             LOGGER.info("connection_closed host=%s", self.host)
 
-    disconnect = close
-
     def __enter__(self) -> LumixCamera:
         return self.connect()
 
@@ -825,7 +841,8 @@ class LumixCamera:
                 )
                 if self.read_retry_delay:
                     time.sleep(self.read_retry_delay)
-        return  # pragma: no cover - the loop above always returns or raises
+        raise AssertionError("unreachable: _read loop must return or raise")
+
     def _read_info(
         self,
         info_type: str,
@@ -1107,6 +1124,8 @@ class LumixCamera:
 
     @staticmethod
     def _validate_thousandths(value: int, name: str) -> None:
+        if isinstance(value, bool):
+            raise TypeError(f"{name} must be an integer, not bool")
         if not isinstance(value, int):
             raise TypeError(f"{name} must be an integer")
         if not 0 <= value <= 1000:

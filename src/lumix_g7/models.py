@@ -105,7 +105,8 @@ class CommandResult:
 
 @dataclass(frozen=True)
 class FocusPosition:
-    """AF area position set via the touch_trace gesture, in thousandths."""
+    """AF area position set via the touch_trace gesture, in Panasonic raw
+    protocol units (0..1000 range)."""
 
     x: int
     y: int

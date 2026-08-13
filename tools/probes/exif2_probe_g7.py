@@ -1,4 +1,4 @@
-"""Decisive EXIF inspection for DO1000198 on the DMC-G7 (no full download).
+"""EXIF inspection to identify DO1000198 on the DMC-G7 (no full download).
 
 Fetches ~64 KB (metadata-sized) of DO1000198.JPG and parses the EXIF
 IFD0: camera model, date/time, software and pixel dimensions. The date

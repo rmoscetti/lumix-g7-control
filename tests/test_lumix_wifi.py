@@ -424,6 +424,43 @@ class LumixCameraTests(unittest.TestCase):
 
         self.assertEqual(session.calls[-1], {"mode": "setsetting", "type": "iso", "value": "800"})
 
+    def test_set_iso_canonicalizes_numeric_strings_before_write(self) -> None:
+        session = connected_session()
+        session.fallback = None
+        session.responses.extend(make_response(OK_XML) for _ in range(3))
+        camera = camera_for(session)
+        self.addCleanup(camera.close)
+        camera.connect()
+
+        for value, expected in [("0800", "800"), ("+800", "800"), (" 800 ", "800")]:
+            with self.subTest(value=value):
+                camera.set_iso(value)
+                self.assertEqual(
+                    session.calls[-1],
+                    {"mode": "setsetting", "type": "iso", "value": expected},
+                )
+
+    def test_set_iso_canonicalized_write_is_sent_single_time(self) -> None:
+        session = connected_session()
+        session.fallback = None
+        session.responses.append(make_response(OK_XML))
+        camera = camera_for(session)
+        self.addCleanup(camera.close)
+        camera.connect()
+        session.calls.clear()
+
+        camera.set_iso("0800")
+
+        self.assertEqual(session.calls, [{"mode": "setsetting", "type": "iso", "value": "800"}])
+
+    def test_set_iso_rejects_forms_not_in_declared_set_after_int_parse(self) -> None:
+        camera = camera_for(connected_session())
+
+        for value in ("0810", "+100", " 99 ", "1300"):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    camera.set_iso(value)
+
     def test_set_iso_rejects_undeclared_values(self) -> None:
         camera = camera_for(connected_session())
 
@@ -509,6 +546,14 @@ class LumixCameraTests(unittest.TestCase):
                     )
                 finally:
                     camera.close()
+
+    def test_set_shutter_speed_rejects_non_string_values(self) -> None:
+        camera = camera_for(connected_session())
+
+        for value in (60, 2560, 2.0, None):
+            with self.subTest(value=value):
+                with self.assertRaises(TypeError):
+                    camera.set_shutter_speed(value)
 
     def test_set_shutter_speed_rejects_unknown_values(self) -> None:
         camera = camera_for(connected_session())
@@ -940,6 +985,50 @@ class LumixCameraTests(unittest.TestCase):
         self.assertEqual(camera.last_error.operation, "capture")
         self.assertEqual(camera.last_error.attempt, 1)
 
+    def test_capture_unparseable_response_is_uncertain(self) -> None:
+        session = connected_session()
+        session.fallback = None
+        session.responses.append(make_response("not xml"))
+        camera = camera_for(session)
+        self.addCleanup(camera.close)
+        camera.connect()
+
+        with self.assertRaises(LumixCaptureUncertainError) as raised:
+            camera.capture()
+
+        self.assertIsInstance(raised.exception.cause, LumixProtocolError)
+        self.assertEqual(raised.exception.raw_response, "not xml")
+        self.assertIn("outcome on the camera is unknown", str(raised.exception))
+        self.assertIn("do not retry", str(raised.exception))
+        self.assertEqual(
+            session.calls.count({"mode": "camcmd", "value": "capture"}), 1
+        )
+        self.assertEqual(camera.last_error.operation, "capture")
+        self.assertEqual(camera.last_error.attempt, 1)
+        self.assertIsInstance(camera.last_error.error, LumixProtocolError)
+        self.assertIs(camera.last_error.error, raised.exception.cause)
+
+    def test_capture_missing_result_is_uncertain(self) -> None:
+        session = connected_session()
+        session.fallback = None
+        session.responses.append(make_response("<camrply></camrply>"))
+        camera = camera_for(session)
+        self.addCleanup(camera.close)
+        camera.connect()
+
+        with self.assertRaises(LumixCaptureUncertainError) as raised:
+            camera.capture()
+
+        self.assertIsInstance(raised.exception.cause, LumixProtocolError)
+        self.assertEqual(
+            raised.exception.raw_response, "<camrply></camrply>"
+        )
+        self.assertEqual(
+            session.calls.count({"mode": "camcmd", "value": "capture"}), 1
+        )
+        self.assertEqual(camera.last_error.operation, "capture")
+        self.assertEqual(camera.last_error.attempt, 1)
+
     def test_capture_closes_session_correctly(self) -> None:
         session = connected_session()
         session.fallback = None
@@ -1054,6 +1143,20 @@ class LumixCameraTests(unittest.TestCase):
 
         with self.assertRaises(TypeError):
             camera.set_focus_position(0.5, 500)
+
+    def test_set_focus_position_rejects_bool_coordinates_without_requests(self) -> None:
+        session = connected_session()
+        camera = camera_for(session)
+        self.addCleanup(camera.close)
+        camera.connect()
+        session.calls.clear()
+
+        for x, y in ((True, 500), (500, False)):
+            with self.subTest(x=x, y=y):
+                with self.assertRaises(TypeError):
+                    camera.set_focus_position(x, y)
+
+        self.assertEqual(session.calls, [])
 
     def test_set_focus_position_never_retries_mid_gesture(self) -> None:
         session = connected_session()
@@ -1314,7 +1417,7 @@ class LumixCameraTests(unittest.TestCase):
                 lambda: camera.connection_state is ConnectionState.CONNECTION_LOST
             )
         )
-        self.assertFalse(camera.keepalive_active)
+        self.assertTrue(wait_until(lambda: not camera.keepalive_active))
         self.assertIsInstance(camera.last_error.error, LumixTimeoutError)
         self.assertEqual(camera.last_error.attempt, 2)
         self.assertEqual(len(session.calls), 5)

@@ -1,7 +1,7 @@
 [project]
 name = "lumix-g7"
 version = "0.1.0"
-description = "Reusable Python library for Panasonic Lumix DMC-G7 Wi-Fi control"
+description = "Experimental Python library for Panasonic Lumix DMC-G7 Wi-Fi control"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"

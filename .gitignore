@@ -15,10 +15,14 @@ __pycache__/
 dist/
 build/
 
-# Real-camera test logs and downloaded photos
+# Real-camera test logs and downloaded photos/videos
 *.log
 *.JPG
 *.RW2
+*.MP4
+*.mp4
+*.MOV
+*.mov
 
 # Reverse-engineering scratch / session dumps
 session-ses_*.md

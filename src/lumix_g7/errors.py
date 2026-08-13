@@ -35,13 +35,12 @@ class LumixTimeoutError(LumixConnectionError):
 
 
 class LumixCaptureUncertainError(LumixConnectionError):
-    """A capture command failed before the response was fully confirmed.
+    """Raised when capture() was sent but its physical outcome cannot be
+    confirmed from the response.
 
-    ``capture()`` is NOT idempotent: each ``ok`` is one physical shot.
-    When the response is lost (timeout, connection failure) the camera
-    may have taken the photo anyway, so the physical outcome is unknown.
-    Do NOT resend ``capture()`` blindly: verify the outcome (shutter,
-    last photo) before deciding.
+    Because capture is not idempotent, the caller must not blindly
+    resend the command. This includes lost responses and responses that
+    cannot be parsed well enough to confirm the Panasonic result.
     """
 
 

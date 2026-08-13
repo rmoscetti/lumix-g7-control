@@ -3,7 +3,7 @@
 Sequence (single run, no retries): set_focus_position(750, 750) ->
 trigger_one_shot_autofocus(). Then the MF-assist-close CGI is sent raw
 via _transport (not a public API): it was removed from the library
-because the G7 answers err_reject to asst_disp off/pinp and
+because the G7 replies err_reject to asst_disp off/pinp and
 err_non_support to mf_assist.
 """
 
