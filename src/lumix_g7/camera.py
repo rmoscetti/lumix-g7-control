@@ -5,7 +5,7 @@ import threading
 import time
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
-from typing import Callable, TypeVar
+from typing import Callable, Mapping, TypeVar
 
 import requests
 
@@ -41,6 +41,7 @@ from .models import (
     PictureQualitySetting,
     SettingValue,
     ShutterSpeedSetting,
+    _optional_int,
 )
 
 LOGGER = logging.getLogger(__name__)
@@ -381,24 +382,12 @@ class LumixCamera:
                 raw_value = value
         else:
             raise TypeError("value must be an int sensitivity or auto/i_iso")
-        self._require_connected()
-        try:
-            response = self._transport.request(
-                "setsetting",
-                operation="set_iso",
-                params={"type": "iso", "value": raw_value},
-            )
-        except LumixError as exc:
-            self._record_error("set_iso", exc, heartbeat=False, attempt=1)
-            raise
-        return CommandResult(
-            operation=response.operation,
-            result=response.result,
-            raw_response=response.raw_response,
-            http_status=response.http_status,
-            duration_seconds=response.duration_seconds,
-            received_at=response.received_at,
+        response = self._write(
+            "setsetting",
+            "set_iso",
+            {"type": "iso", "value": raw_value},
         )
+        return self._command_result(response)
 
     def set_shutter_speed(self, value: str) -> CommandResult:
         """Set the shutter speed.
@@ -438,24 +427,12 @@ class LumixCamera:
                 "the DMC-G7 (verified: faster than 1/4000 clamps to "
                 "1/4000; bulb not supported); choose a value up to 1/4000"
             )
-        self._require_connected()
-        try:
-            response = self._transport.request(
-                "setsetting",
-                operation="set_shutter_speed",
-                params={"type": "shtrspeed", "value": raw_value},
-            )
-        except LumixError as exc:
-            self._record_error("set_shutter_speed", exc, heartbeat=False, attempt=1)
-            raise
-        return CommandResult(
-            operation=response.operation,
-            result=response.result,
-            raw_response=response.raw_response,
-            http_status=response.http_status,
-            duration_seconds=response.duration_seconds,
-            received_at=response.received_at,
+        response = self._write(
+            "setsetting",
+            "set_shutter_speed",
+            {"type": "shtrspeed", "value": raw_value},
         )
+        return self._command_result(response)
 
     def get_shutter_speed(self) -> ShutterSpeedSetting:
         setting = self.get_setting("shtrspeed")
@@ -527,24 +504,12 @@ class LumixCamera:
                 f"aperture key {value} is not in the G7 aperture table; "
                 f"choose from {sorted(APERTURE_BY_KEY)}"
             )
-        self._require_connected()
-        try:
-            response = self._transport.request(
-                "setsetting",
-                operation="set_aperture",
-                params={"type": "focal", "value": f"{key}/256"},
-            )
-        except LumixError as exc:
-            self._record_error("set_aperture", exc, heartbeat=False, attempt=1)
-            raise
-        return CommandResult(
-            operation=response.operation,
-            result=response.result,
-            raw_response=response.raw_response,
-            http_status=response.http_status,
-            duration_seconds=response.duration_seconds,
-            received_at=response.received_at,
+        response = self._write(
+            "setsetting",
+            "set_aperture",
+            {"type": "focal", "value": f"{key}/256"},
         )
+        return self._command_result(response)
 
     def get_picture_quality(self) -> PictureQualitySetting:
         setting = self.get_setting("quality")
@@ -586,26 +551,12 @@ class LumixCamera:
                 f"picture quality {value!r} is not confirmed on the G7; "
                 f"choose from {sorted(PICTURE_QUALITY_VALUES)}"
             )
-        self._require_connected()
-        try:
-            response = self._transport.request(
-                "setsetting",
-                operation="set_picture_quality",
-                params={"type": "quality", "value": value},
-            )
-        except LumixError as exc:
-            self._record_error(
-                "set_picture_quality", exc, heartbeat=False, attempt=1
-            )
-            raise
-        return CommandResult(
-            operation=response.operation,
-            result=response.result,
-            raw_response=response.raw_response,
-            http_status=response.http_status,
-            duration_seconds=response.duration_seconds,
-            received_at=response.received_at,
+        response = self._write(
+            "setsetting",
+            "set_picture_quality",
+            {"type": "quality", "value": value},
         )
+        return self._command_result(response)
 
     def set_white_balance(self, value: str) -> CommandResult:
         """Set a white balance preset.
@@ -633,26 +584,12 @@ class LumixCamera:
                 f"white balance {value!r} is not a confirmed G7 preset; "
                 f"choose from {sorted(WHITE_BALANCE_PRESETS)}"
             )
-        self._require_connected()
-        try:
-            response = self._transport.request(
-                "setsetting",
-                operation="set_white_balance",
-                params={"type": "whitebalance", "value": value},
-            )
-        except LumixError as exc:
-            self._record_error(
-                "set_white_balance", exc, heartbeat=False, attempt=1
-            )
-            raise
-        return CommandResult(
-            operation=response.operation,
-            result=response.result,
-            raw_response=response.raw_response,
-            http_status=response.http_status,
-            duration_seconds=response.duration_seconds,
-            received_at=response.received_at,
+        response = self._write(
+            "setsetting",
+            "set_white_balance",
+            {"type": "whitebalance", "value": value},
         )
+        return self._command_result(response)
 
     def set_white_balance_temperature(self, kelvin: int) -> CommandResult:
         """Set the white balance color temperature in Kelvin.
@@ -687,35 +624,21 @@ class LumixCamera:
             raise ValueError(
                 f"kelvin must be a multiple of {WHITE_BALANCE_TEMPERATURE_STEP}"
             )
-        self._require_connected()
-        try:
-            response = self._transport.request(
-                "setsetting",
-                operation="set_white_balance_temperature",
-                params={"type": "whitebalance", "value": "color_temp"},
-            )
-            response = self._transport.request(
-                "setsetting",
-                operation="set_white_balance_temperature",
-                params={
-                    "type": "whitebalance",
-                    "value": "color_temp",
-                    "value2": str(kelvin),
-                },
-            )
-        except LumixError as exc:
-            self._record_error(
-                "set_white_balance_temperature", exc, heartbeat=False, attempt=1
-            )
-            raise
-        return CommandResult(
-            operation=response.operation,
-            result=response.result,
-            raw_response=response.raw_response,
-            http_status=response.http_status,
-            duration_seconds=response.duration_seconds,
-            received_at=response.received_at,
+        self._write(
+            "setsetting",
+            "set_white_balance_temperature",
+            {"type": "whitebalance", "value": "color_temp"},
         )
+        response = self._write(
+            "setsetting",
+            "set_white_balance_temperature",
+            {
+                "type": "whitebalance",
+                "value": "color_temp",
+                "value2": str(kelvin),
+            },
+        )
+        return self._command_result(response)
 
     def capture(self) -> CommandResult:
         """Take one photo.
@@ -758,14 +681,7 @@ class LumixCamera:
         except LumixError as exc:
             self._record_error("capture", exc, heartbeat=False, attempt=1)
             raise
-        return CommandResult(
-            operation=response.operation,
-            result=response.result,
-            raw_response=response.raw_response,
-            http_status=response.http_status,
-            duration_seconds=response.duration_seconds,
-            received_at=response.received_at,
-        )
+        return self._command_result(response)
 
     def get_capabilities(self) -> CapabilityInfo:
         """Read the camera's advertised command and feature lists."""
@@ -797,26 +713,12 @@ class LumixCamera:
 
     def trigger_one_shot_autofocus(self) -> CommandResult:
         """Run momentary autofocus without changing focus or AF mode."""
-        self._require_connected()
-        try:
-            response = self._transport.request(
-                "camcmd",
-                operation="trigger_one_shot_autofocus",
-                params={"value": "oneshot_af"},
-            )
-        except LumixError as exc:
-            self._record_error(
-                "trigger_one_shot_autofocus", exc, heartbeat=False, attempt=1
-            )
-            raise
-        return CommandResult(
-            operation=response.operation,
-            result=response.result,
-            raw_response=response.raw_response,
-            http_status=response.http_status,
-            duration_seconds=response.duration_seconds,
-            received_at=response.received_at,
+        response = self._write(
+            "camcmd",
+            "trigger_one_shot_autofocus",
+            {"value": "oneshot_af"},
         )
+        return self._command_result(response)
 
     def close_focus_assist(self) -> CommandResult:
         """Close the MF assist (magnified) screen left open after focusing.
@@ -824,31 +726,17 @@ class LumixCamera:
         Sends the verified asst_disp-off command; the camera may reply
         with either CSV or XML, both are accepted.
         """
-        self._require_connected()
-        try:
-            response = self._transport.request(
-                "camctrl",
-                operation="close_focus_assist",
-                params={
-                    "type": "asst_disp",
-                    "value": "off",
-                    "value2": "mf_asst/0/0",
-                },
-                csv_results=TRACE_RESULTS,
-            )
-        except LumixError as exc:
-            self._record_error(
-                "close_focus_assist", exc, heartbeat=False, attempt=1
-            )
-            raise
-        return CommandResult(
-            operation=response.operation,
-            result=response.result,
-            raw_response=response.raw_response,
-            http_status=response.http_status,
-            duration_seconds=response.duration_seconds,
-            received_at=response.received_at,
+        response = self._write(
+            "camctrl",
+            "close_focus_assist",
+            {
+                "type": "asst_disp",
+                "value": "off",
+                "value2": "mf_asst/0/0",
+            },
+            csv_results=TRACE_RESULTS,
         )
+        return self._command_result(response)
 
     def set_focus_position(self, x: int, y: int) -> FocusPosition:
         """Position the AF area on the G7 via the touch_trace gesture.
@@ -869,28 +757,17 @@ class LumixCamera:
         """
         self._validate_thousandths(x, "x")
         self._validate_thousandths(y, "y")
-        self._require_connected()
         value2 = f"{x}/{y}"
         confirmed: tuple[int, int] | None = None
         last_response: _CgiResponse | None = None
         for stage in ("start", "continue", "stop"):
             operation = f"set_focus_position_{stage}"
-            try:
-                last_response = self._transport.request(
-                    "camctrl",
-                    operation=operation,
-                    params={
-                        "type": "touch_trace",
-                        "value": stage,
-                        "value2": value2,
-                    },
-                    csv_results=TRACE_RESULTS,
-                )
-            except LumixError as exc:
-                self._record_error(
-                    operation, exc, heartbeat=False, attempt=1
-                )
-                raise
+            last_response = self._write(
+                "camctrl",
+                operation,
+                {"type": "touch_trace", "value": stage, "value2": value2},
+                csv_results=TRACE_RESULTS,
+            )
             if last_response.csv_fields is not None and len(last_response.csv_fields) >= 3:
                 try:
                     confirmed = (int(last_response.csv_fields[1]), int(last_response.csv_fields[2]))
@@ -966,8 +843,7 @@ class LumixCamera:
                 )
                 if self.read_retry_delay:
                     time.sleep(self.read_retry_delay)
-        raise AssertionError("unreachable")
-
+        return  # pragma: no cover - the loop above always returns or raises
     def _read_info(
         self,
         info_type: str,
@@ -1078,6 +954,38 @@ class LumixCamera:
         )
         with self._state_lock:
             self._last_error = failure
+
+    def _write(
+        self,
+        mode: str,
+        operation: str,
+        params: Mapping[str, str],
+        *,
+        csv_results: frozenset[str] | None = None,
+    ) -> _CgiResponse:
+        """Send one write/command CGI without retries, recording failures."""
+        self._require_connected()
+        try:
+            return self._transport.request(
+                mode,
+                operation=operation,
+                params=params,
+                csv_results=csv_results,
+            )
+        except LumixError as exc:
+            self._record_error(operation, exc, heartbeat=False, attempt=1)
+            raise
+
+    @staticmethod
+    def _command_result(response: _CgiResponse) -> CommandResult:
+        return CommandResult(
+            operation=response.operation,
+            result=response.result,
+            raw_response=response.raw_response,
+            http_status=response.http_status,
+            duration_seconds=response.duration_seconds,
+            received_at=response.received_at,
+        )
 
     def _set_connection_state(self, state: ConnectionState) -> None:
         with self._state_lock:
@@ -1208,8 +1116,8 @@ class LumixCamera:
             maximum_shutter_raw=fields[3] or None,
             minimum_shutter_raw=fields[4] or None,
             has_power_zoom=fields[6] == "on",
-            maximum_zoom=LumixCamera._optional_int(fields[7]),
-            minimum_zoom=LumixCamera._optional_int(fields[8]),
+            maximum_zoom=_optional_int(fields[7]),
+            minimum_zoom=_optional_int(fields[8]),
             raw_fields=fields,
             raw_response=response.raw_response,
             received_at=response.received_at,
@@ -1244,10 +1152,3 @@ class LumixCamera:
         if numerator is None:
             return None
         return round(2 ** (numerator / 512), 1)
-
-    @staticmethod
-    def _optional_int(value: str) -> int | None:
-        try:
-            return int(value)
-        except ValueError:
-            return None

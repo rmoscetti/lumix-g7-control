@@ -14,3 +14,12 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/lumix_g7"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "src/lumix_g7",
+    "README.md",
+    "docs",
+    "examples",
+    "tests",
+]

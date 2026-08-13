@@ -1,57 +1,183 @@
-# lumix-g7
+# Lumix G7 Python control
 
-Reusable Python library for the Panasonic Lumix DMC-G7 HTTP/CGI protocol.
+Python library for experimental Wi-Fi control of the Panasonic Lumix DMC-G7.
+
+**This is an unofficial, reverse-engineered project.** It was verified
+mainly on a Panasonic Lumix DMC-G7 with firmware **D2.80**. It is not
+affiliated with, endorsed by, or supported by Panasonic.
+
+## Installation
+
+The project uses [uv](https://docs.astral.sh/uv/). No global Python
+install needed:
+
+```sh
+uv sync
+```
+
+## Quick start
 
 ```python
 from lumix_g7 import LumixCamera
 
 with LumixCamera("192.168.54.1") as camera:
-    print(camera.connection_state)
-    state = camera.get_state()
-    print(state.camera_mode, state.get("batt"))
-    print(camera.get_iso().iso, camera.get_aperture().f_number)
-    print(camera.get_capabilities().camera_commands)
+    print(camera.get_state())
 ```
 
-`connect()` performs the G7 sequence verified on the project camera:
+The camera must be in **recording (M) mode** and connected to the
+camera's own Wi-Fi access point.
 
-1. `req_acc` using the Lumix Link Desktop identity.
-2. `recmode` after the access delay.
-3. `getstate` validation with `cammode=rec`.
-4. Automatic `getstate` keepalive every 10 seconds.
+## Examples
 
-No live stream is started. All CGI requests share one internal lock, so user
-operations and heartbeat requests cannot reach the camera concurrently.
+### Connect / context manager
 
-Read-only APIs cover generic settings, typed ISO, shutter speed, aperture and
-picture quality, plus capability, current/all menu and lens information.
-Transient HTTP failures are retried only for these idempotent reads; protocol
-errors and camera rejections are returned immediately.
+```python
+with LumixCamera("192.168.54.1") as camera:
+    pass  # connected here, closed automatically on exit
+```
 
-`trigger_one_shot_autofocus()` runs the G7's momentary autofocus command. It
-does not change `focusmode` or `afmode` and is never retried automatically.
+### Read camera state
 
-`set_iso(value)` writes the ISO sensitivity using only values the G7
-allmenu declares (see `docs/USAGE.md` for the full usage guide, including
-the exact ISO value set exposed as `ISO_SENSITIVITIES`/`ISO_AUTO_VALUES`).
+```python
+state = camera.get_state()
+print(state.camera_mode, state.battery, state.remaining_pictures)
+```
 
-The default keepalive policy performs two retries after the initial failed
-heartbeat, with two seconds between attempts. Exhausting the policy changes
-the local state to `ConnectionState.CONNECTION_LOST`; reconnection is never
-attempted automatically.
+### ISO
 
-The library only emits records through Python's `logging` module. Applications
-choose handlers, level and format.
+```python
+camera.set_iso(800)          # or "800", or "auto"
+iso = camera.get_iso()       # IsoSetting(iso=800, automatic=False)
+```
 
-## Protocol sources
+Only the sensitivities the real G7 applies are accepted (see
+`ISO_SENSITIVITIES`). Values below ISO 200 tested on the camera are
+snapped to 200 and are rejected instead of being silently rounded.
 
-- `abichinger/pylumix`, `src/pylumix/core.py`
-- `palmdalian/python_lumix_control`, `lumix_control.py`
-- `peci1/lumix-link-desktop`, `Control.html`
-- `davidkim9/LumixController`, `app/js/Lumix.js` (DMC-G7K)
-- `gphoto/libgphoto2`, `camlibs/lumix/lumix.c`
-- `Rambalac/GMaster`, `Core/Camera/Lumix.cs` (DMC-G7 touch coordinates)
+### Shutter speed
 
-The CSV access responses `ok_under_research,...,open` and
-`ok,...,encrypted`, recmode XML, getstate XML and 10-second keepalive were
-also verified directly on the project DMC-G7.
+```python
+camera.set_shutter_speed("60")      # 1/60s, display form
+camera.set_shutter_speed("2560/256")  # 1/1000s, raw Panasonic form
+speed = camera.get_shutter_speed()  # ShutterSpeedSetting(display_value="60", seconds=1/60)
+```
+
+Verified on the physical display: values faster than 1/4000 are clamped
+by the camera and are rejected by the setter. Long exposures (1.3s..50s)
+are supported; the camera reports them back in unsigned 16-bit form,
+which `get_shutter_speed()` normalizes to the signed keys.
+
+### Aperture
+
+```python
+camera.set_aperture("5.6")   # display form, or raw key "1280", or "1280/256"
+aperture = camera.get_aperture()  # ApertureSetting(f_number=5.6)
+```
+
+The range the lens really applies depends on the mounted lens and the
+current focal length (see `get_lens_info()`); values outside it are
+clamped by the camera, so always re-read the value actually applied.
+
+### Picture quality
+
+```python
+camera.set_picture_quality("raw_fine")   # fine / standard / raw_fine / raw_standard / raw
+quality = camera.get_picture_quality()
+```
+
+### White balance presets
+
+```python
+camera.set_white_balance("daylight")
+# auto, daylight, cloudy, shade, halogen, flash
+wb = camera.get_setting("whitebalance")
+```
+
+### White balance in Kelvin
+
+```python
+camera.set_white_balance_temperature(5000)  # 2500..10000, step 100
+```
+
+The G7 requires two separate writes (a combined single command is
+silently ignored): the setter handles this internally.
+
+### Focus position (MF required)
+
+```python
+position = camera.set_focus_position(500, 500)  # center
+print(position.confirmed_x, position.confirmed_y)
+```
+
+Coordinates are Panasonic raw thousandths of frame width/height
+(0..1000, top-left origin). Measured reachable area on our G7:
+**X about 296..703, Y about 278..721**, `500,500` = center. The protocol
+is `touch_trace` start → continue → stop; the camera echoes the nearest
+grid-aligned position.
+
+### One-shot autofocus
+
+```python
+camera.trigger_one_shot_autofocus()
+```
+
+Runs a momentary AF without changing focus or AF mode. Sent once, no
+automatic retries.
+
+### Capture
+
+```python
+result = camera.capture()   # CommandResult(result="ok")
+```
+
+**`capture()` is not idempotent** — every accepted command is one
+physical shot. A timeout or lost response means the **physical outcome
+is uncertain**: the camera may have taken the photo anyway. **Never
+retry `capture()` automatically.**
+
+The photo file is written asynchronously and may not appear immediately
+in the Wi-Fi file listing (which can be cached and lag by minutes). With
+`raw_fine` the G7 produces a **JPEG + RW2 pair sharing the same file
+number**. See `examples/capture_photo.py` for a complete shot + download
+workflow.
+
+### Capabilities, menus and lens info
+
+```python
+caps = camera.get_capabilities()   # model, supported camcmd/spec list
+menu = camera.get_all_menu()       # complete menu description (allmenu)
+menu = camera.get_current_menu()   # current values/enablement (curmenu)
+lens = camera.get_lens_info()      # open/closed aperture, zoom limits
+```
+
+## Real-camera behavior notes
+
+The full protocol details (quirks, verified sweeps, exact CGI) live in
+`docs/USAGE.md`. Summary of what is verified on the real G7 (D2.80):
+
+- connect sequence: `req_acc` → `recmode` → `getstate`;
+- a background `getstate` keepalive runs every 10 seconds by default
+  (its necessity is still under investigation);
+- shutter faster than 1/4000 is physically clamped by the camera;
+- ISO below 200 is physically snapped to 200;
+- Kelvin WB needs two writes;
+- `capture()` is non-idempotent and never retried.
+
+## Tests
+
+```sh
+uv run python -m unittest discover -s tests
+```
+
+The suite is fully mocked: no camera is needed and no network access
+is performed.
+
+## Project layout
+
+```
+src/lumix_g7/       library
+tests/              unit tests (mocked)
+examples/           ready-to-use scripts
+tools/probes/       real-camera probe/verification scripts
+docs/USAGE.md       detailed verified protocol behavior
+```
