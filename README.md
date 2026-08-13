@@ -567,8 +567,7 @@ main hardware tests were:
 | Capture | Single capture physically verified; Wi-Fi file availability was not immediate. |
 | MF assist | Tested commands were rejected by this G7 and are not part of the public API. |
 
-The full probe history and lower-level observations are kept in
-`docs/USAGE.md` and `tools/probes/`.
+Lower-level protocol observations are documented in `docs/USAGE.md`.
 
 ## Protocol sources and reverse engineering
 
@@ -626,7 +625,6 @@ The test suite is mocked and does not contact a camera.
 src/lumix_g7/       library
 tests/              mocked unit tests
 examples/           usage examples
-tools/probes/       real-camera probe scripts
 docs/USAGE.md       protocol notes and verified G7 behavior
 ```
 

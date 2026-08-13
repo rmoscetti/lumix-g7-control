@@ -302,8 +302,6 @@ I tentativi `asst_disp` (`off` e `pinp`) e `mf_assist` sono stati provati
 sulla DMC-G7 D2.80 e hanno restituito `err_reject` / `err_non_support`.
 Per questo non esiste una API pubblica per chiudere o comandare MF Assist.
 
-Le prove sono conservate nei probe dedicati.
-
 ## Scatto fotografico
 
 `capture()` invia una sola volta:
@@ -375,6 +373,3 @@ Non fanno parte dell'API pubblica:
 - `white_set1..4`;
 - WB fine adjustment;
 - MF-assist display control.
-
-I probe in `tools/probes/` restano materiale di verifica del protocollo e
-non definiscono l'API pubblica.
