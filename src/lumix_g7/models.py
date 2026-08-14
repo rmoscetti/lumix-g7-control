@@ -218,7 +218,122 @@ class MenuInfo:
             found = item.find(item_id)
             if found is not None:
                 return found
+
+
+@dataclass(frozen=True)
+class CameraResource:
+    """One ``<res>`` representation of a media item.
+
+    ``uri`` is the exact URL returned by the ContentDirectory metadata;
+    the library never rebuilds it from the filename. ``size`` is parsed
+    from the ``size`` attribute when present; on the tested DMC-G7 the
+    attribute is absent and downloads are streamed without a guaranteed
+    Content-Length.
+    """
+
+    uri: str
+    protocol_info: str
+    size: int | None
+    attributes: Mapping[str, str]
+
+    @classmethod
+    def from_values(
+        cls,
+        uri: str,
+        protocol_info: str,
+        attributes: Mapping[str, str],
+    ) -> CameraResource:
+        raw_size = attributes.get("size")
+        try:
+            size = None if raw_size is None else int(raw_size)
+        except ValueError:
+            size = None
+        return cls(uri, protocol_info, size, MappingProxyType(dict(attributes)))
+
+
+@dataclass(frozen=True)
+class CameraMediaItem:
+    """A ContentDirectory entry (item or container).
+
+    ``item_id`` is the stable identity returned by the camera and the
+    only identity used for discovery diffs: it must not be derived from
+    the filename. ``title`` is the camera-provided display title
+    (e.g. "103-0094") and must never be used to guess resources.
+    ``kind`` is ``"item"`` or ``"container"``.
+    """
+
+    item_id: str | None
+    parent_id: str | None
+    title: str | None
+    kind: str
+    upnp_class: str | None
+    resources: tuple[CameraResource, ...]
+
+    @classmethod
+    def from_values(
+        cls,
+        item_id: str | None,
+        parent_id: str | None,
+        title: str | None,
+        kind: str,
+        upnp_class: str | None,
+        resources: tuple[CameraResource, ...],
+    ) -> CameraMediaItem:
+        return cls(
+            item_id,
+            parent_id,
+            title,
+            kind,
+            upnp_class,
+            tuple(resources),
+        )
+
+    def select_original(self) -> CameraResource | None:
+        """Choose the original representation among the listed resources.
+
+        Selection uses only the ``protocolInfo`` of the ``<res>`` elements
+        the camera actually returned: ``CAM_ORG`` (original JPEG), then
+        ``CAM_RAW`` (RAW), then the ``application/octet-stream`` video
+        resource, then the first listed resource as a fallback. It never
+        guesses a file that is not in the listing.
+        """
+        candidates = []
+        for resource in self.resources:
+            pn = ""
+            marker = "PANASONIC.COM_PN="
+            for part in resource.protocol_info.split(";"):
+                if marker in part:
+                    pn = part.split(marker, 1)[1]
+                    break
+            else:
+                if marker in resource.protocol_info:
+                    pn = resource.protocol_info.split(marker, 1)[1]
+            candidates.append((pn, resource))
+        for priority in ("CAM_ORG", "CAM_RAW"):
+            for pn, resource in candidates:
+                if pn == priority:
+                    return resource
+        for pn, resource in candidates:
+            if resource.protocol_info.startswith(
+                "http-get:*:application/octet-stream"
+            ):
+                return resource
+        if self.resources:
+            return self.resources[0]
         return None
+
+
+@dataclass(frozen=True)
+class MediaDownloadResult:
+    """Outcome of a streamed media download to a local file."""
+
+    uri: str
+    destination: str
+    bytes_transferred: int
+    http_status: int
+    content_length: int | None
+    duration_seconds: float
+    received_at: datetime
 
 
 def _optional_int(value: str | None) -> int | None:

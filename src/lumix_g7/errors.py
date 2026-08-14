@@ -96,3 +96,26 @@ class LumixConnectionLostError(LumixError):
         super().__init__(message)
         self.occurred_at = occurred_at
         self.cause = cause
+
+
+class LumixDiscoveryTimeoutError(LumixError):
+    """No new media item appeared within the discovery deadline.
+
+    The ContentDirectory was polled until ``discovery_timeout`` elapsed
+    without the item identity set growing beyond the baseline. This is a
+    polling deadline, not an HTTP timeout: the camera answered, but no
+    new resource was found in time.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        baseline_count: int,
+        discovery_timeout: float,
+        polls: int,
+    ) -> None:
+        super().__init__(message)
+        self.baseline_count = baseline_count
+        self.discovery_timeout = discovery_timeout
+        self.polls = polls

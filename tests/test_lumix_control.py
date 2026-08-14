@@ -1,3 +1,10 @@
+"""Tests for the camera control path.
+
+Covers connection/session lifecycle, ``cam.cgi`` state and settings, focus,
+capture, keepalive, retries, and errors. HTTP is fully mocked; no camera is
+contacted. Media discovery and downloads live in ``test_lumix_media.py``.
+"""
+
 from __future__ import annotations
 
 import threading
@@ -66,6 +73,8 @@ def make_response(body: str, *, status: int = 200) -> requests.Response:
 
 
 class FakeSession:
+    """Minimal requests.Session fake for cam.cgi tests."""
+
     def __init__(
         self,
         responses: list[requests.Response | BaseException] | None = None,
@@ -144,6 +153,9 @@ def wait_until(predicate: Callable[[], bool], timeout: float = 1.0) -> bool:
 
 
 class LumixCameraTests(unittest.TestCase):
+    """Public control-path behavior of LumixCamera."""
+
+    # Connection and state
     def test_connect_uses_verified_g7_sequence_and_parses_xml_state(self) -> None:
         session = connected_session()
         camera = camera_for(session)
@@ -244,6 +256,7 @@ class LumixCameraTests(unittest.TestCase):
         self.assertEqual(session.calls[-1], {"mode": "getstate"})
         self.assertIsNone(camera.last_heartbeat_at)
 
+    # Read-only camera information
     def test_generic_and_typed_setting_readers(self) -> None:
         setting_bodies = [
             '<camrply><result>ok</result><settingvalue afmode="1area" /></camrply>',
@@ -345,6 +358,7 @@ class LumixCameraTests(unittest.TestCase):
         self.assertEqual((lens.maximum_zoom, lens.minimum_zoom), (100, 1))
         self.assertEqual(session.calls[-1], {"mode": "getinfo", "type": "lens"})
 
+    # Focus command
     def test_one_shot_autofocus_uses_verified_command_once(self) -> None:
         session = connected_session()
         session.fallback = None
@@ -382,6 +396,7 @@ class LumixCameraTests(unittest.TestCase):
         self.assertEqual(camera.last_error.operation, "trigger_one_shot_autofocus")
         self.assertEqual(camera.last_error.attempt, 1)
 
+    # ISO
     def test_set_iso_sends_declared_setting_once(self) -> None:
         session = connected_session()
         session.fallback = None
@@ -508,6 +523,7 @@ class LumixCameraTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     camera.set_iso(value)
 
+    # Shutter speed
     def test_set_shutter_speed_sends_declared_raw_once(self) -> None:
         session = connected_session()
         session.fallback = None
@@ -611,6 +627,7 @@ class LumixCameraTests(unittest.TestCase):
         self.assertEqual(camera.last_error.operation, "set_shutter_speed")
         self.assertEqual(camera.last_error.attempt, 1)
 
+    # Aperture
     def test_set_aperture_sends_declared_key_once(self) -> None:
         session = connected_session()
         session.fallback = None
@@ -672,6 +689,7 @@ class LumixCameraTests(unittest.TestCase):
         self.assertEqual(camera.last_error.operation, "set_aperture")
         self.assertEqual(camera.last_error.attempt, 1)
 
+    # Picture quality
     def test_set_picture_quality_sends_declared_value_once(self) -> None:
         session = connected_session()
         session.fallback = None
@@ -736,6 +754,7 @@ class LumixCameraTests(unittest.TestCase):
         self.assertEqual(camera.last_error.operation, "set_picture_quality")
         self.assertEqual(camera.last_error.attempt, 1)
 
+    # White balance
     def test_set_white_balance_sends_declared_preset_once(self) -> None:
         session = connected_session()
         session.fallback = None
@@ -874,6 +893,7 @@ class LumixCameraTests(unittest.TestCase):
         self.assertEqual(camera.last_error.operation, "set_white_balance_temperature")
         self.assertEqual(camera.last_error.attempt, 1)
 
+    # Capture
     def test_capture_sends_exact_cgi_and_reports_ok(self) -> None:
         session = connected_session()
         session.fallback = None
@@ -1069,6 +1089,7 @@ class LumixCameraTests(unittest.TestCase):
         self.assertEqual(nominal.f_number, 5.6)
         self.assertEqual(fallback.f_number, 4.1)
 
+    # AF-area placement
     def test_set_focus_position_sends_trace_gesture_and_parses_confirmed_position(
         self,
     ) -> None:
@@ -1199,6 +1220,7 @@ class LumixCameraTests(unittest.TestCase):
         self.assertEqual(camera.last_error.operation, "set_focus_position_continue")
         self.assertEqual(camera.last_error.attempt, 1)
 
+    # Retry, keepalive, errors, and lifecycle
     def test_idempotent_read_retries_transient_http_failure(self) -> None:
         session = connected_session()
         session.fallback = None
@@ -1288,7 +1310,8 @@ class LumixCameraTests(unittest.TestCase):
         self.assertLess(elapsed, 0.5)
         self.assertEqual(camera.connection_state, ConnectionState.DISCONNECTED)
         self.assertFalse(camera.keepalive_active)
-        self.assertEqual(session.close_count, 1)
+        # close() is idempotent for both owned sessions.
+        self.assertEqual(session.close_count, 2)
 
     def test_context_manager_connects_and_closes(self) -> None:
         session = connected_session()

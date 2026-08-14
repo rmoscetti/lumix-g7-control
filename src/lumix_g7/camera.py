@@ -1,14 +1,18 @@
 from __future__ import annotations
 
 import logging
+import os
 import threading
 import time
 import xml.etree.ElementTree as ET
+from collections.abc import Collection
+from contextlib import contextmanager
 from datetime import datetime, timezone
-from typing import Callable, Mapping, TypeVar
+from typing import Callable, Iterator, Mapping, TypeVar
 
 import requests
 
+from ._content import _MediaHttpClient
 from ._transport import _CgiResponse, _CgiTransport
 from ._values import (
     SHUTTER_DISPLAY_BY_RAW,
@@ -21,6 +25,7 @@ from .errors import (
     LumixCaptureUncertainError,
     LumixConnectionError,
     LumixConnectionLostError,
+    LumixDiscoveryTimeoutError,
     LumixError,
     LumixNotConnectedError,
     LumixProtocolError,
@@ -28,6 +33,8 @@ from .errors import (
 from .models import (
     AccessInfo,
     ApertureSetting,
+    CameraMediaItem,
+    CameraResource,
     CameraState,
     CapabilityInfo,
     CommandResult,
@@ -36,6 +43,7 @@ from .models import (
     FocusPosition,
     IsoSetting,
     LensInfo,
+    MediaDownloadResult,
     MenuInfo,
     MenuItem,
     PictureQualitySetting,
@@ -184,8 +192,13 @@ class LumixCamera:
         self.device_name = device_name
 
         self._transport = _CgiTransport(host, timeout, _session_factory)
+        self._content_client = _MediaHttpClient(host, timeout, _session_factory)
         self._state_lock = threading.RLock()
         self._lifecycle_lock = threading.Lock()
+        #: Serializes media_mode() sections and suspends the keepalive
+        #: worker while the camera is temporarily in playmode, so a
+        #: concurrent heartbeat getstate never interferes with discovery.
+        self._playmode_gate = threading.RLock()
         self._stop_event = threading.Event()
         self._keepalive_thread: threading.Thread | None = None
         self._connection_state = ConnectionState.DISCONNECTED
@@ -230,7 +243,15 @@ class LumixCamera:
             return self._camera_state
 
     def connect(self) -> LumixCamera:
-        """Initialize remote control and start the background keepalive."""
+        """Initialize remote control and start the background keepalive.
+
+        Whenever the state is not already CONNECTED (including after a
+        ``CONNECTION_LOST`` state) this closes the previous CGI transport
+        and media HTTP client idempotently and opens a fresh pair of
+        sessions, so calling ``connect()`` again never reuses a stale
+        media session. It then runs ``req_acc`` -> ``recmode`` ->
+        ``getstate``, and on any failure closes both sessions again.
+        """
         with self._lifecycle_lock:
             if self.connection_state is ConnectionState.CONNECTED:
                 return self
@@ -246,7 +267,9 @@ class LumixCamera:
 
             try:
                 self._transport.close()
+                self._content_client.close()
                 self._transport.open()
+                self._content_client.open()
                 access_response = self._transport.request(
                     "accctrl",
                     operation="req_acc",
@@ -274,11 +297,13 @@ class LumixCamera:
             except LumixError as exc:
                 self._record_error("connect", exc, heartbeat=False)
                 self._transport.close()
+                self._content_client.close()
                 self._set_connection_state(ConnectionState.DISCONNECTED)
                 LOGGER.error("connection_failed host=%s error=%s", self.host, exc)
                 raise
             except BaseException:
                 self._transport.close()
+                self._content_client.close()
                 self._set_connection_state(ConnectionState.DISCONNECTED)
                 LOGGER.debug("connection_interrupted host=%s", self.host)
                 raise
@@ -660,8 +685,9 @@ class LumixCamera:
         retried; it returns when the Panasonic CGI replies ``ok``. The
         CGI response does not imply the file is already available: the
         library does not wait for the photo file or poll the file
-        system, and on the tested G7 Wi-Fi content discovery/listing
-        was observed to lag significantly.
+        system, and the new file may not be immediately available
+        through ContentDirectory. Use :meth:`discover_new_media` inside
+        :meth:`media_mode` to poll for it up to ``discovery_timeout``.
 
         The command is not idempotent: every accepted command is one
         physical shot. If the response is lost (timeout or connection
@@ -705,6 +731,204 @@ class LumixCamera:
             self._record_error("capture", exc, heartbeat=False, attempt=1)
             raise
         return self._command_result(response)
+
+    @contextmanager
+    def media_mode(self) -> Iterator[LumixCamera]:
+        """Temporarily switch the camera to playmode for media access.
+
+        Entering sends ``camcmd&value=playmode``; leaving sends
+        ``camcmd&value=recmode`` unconditionally (``finally``).
+        ``media_mode()`` always attempts to restore recmode on exit. If
+        the restoration fails, the camera mode is not guaranteed.
+        While the context is active the keepalive worker suspends its
+        heartbeats, so a concurrent getstate never interferes with the
+        content session; the default keepalive interval is unchanged.
+
+        On the tested DMC-G7 (firmware D2.80), the ContentDirectory
+        Browse used for media discovery succeeded in playmode; the same
+        Browse in recmode returned UPnPError 701 "No such object".
+        Capture itself happens in recmode; use this context for media
+        access (listing, discovery and download).
+
+        Exit semantics:
+
+        - body success + recmode restore success -> normal exit;
+        - body error + restore success -> the original body error
+          propagates;
+        - body error + restore error -> the original body error still
+          propagates and the restore error is logged, never masking the
+          body error;
+        - body success + restore error -> the restore error propagates
+          (the camera mode is not guaranteed if the restore fails, e.g.
+          on connection loss).
+        """
+        self._require_connected()
+        with self._playmode_gate:
+            try:
+                self._write(
+                    "camcmd", "media_mode_enter", {"value": "playmode"}
+                )
+            except LumixError:
+                self._restore_recmode("media_mode_enter")
+                raise
+            body_failed = False
+            try:
+                yield self
+            except BaseException:
+                body_failed = True
+                raise
+            finally:
+                restore_error = self._restore_recmode("media_mode_exit")
+                if restore_error is not None and not body_failed:
+                    raise restore_error
+
+    def _restore_recmode(self, operation: str) -> LumixError | None:
+        try:
+            self._write(
+                "camcmd", "media_mode_exit_recmode", {"value": "recmode"}
+            )
+        except LumixError as exc:
+            LOGGER.error(
+                "media_mode_exit_recmode_failed host=%s operation=%s error=%s",
+                self.host,
+                operation,
+                exc,
+            )
+            return exc
+        return None
+
+    def get_media_list(self) -> tuple[CameraMediaItem, ...]:
+        """Enumerate the camera's media items through the ContentDirectory.
+
+        Sends paginated SOAP Browse requests to the ContentDirectory
+        service (port 60606 on the tested G7) until the whole listing is
+        collected; no single-page assumption and no ordering assumption
+        are made. Item identity is the ``item_id`` returned by the
+        service and is never derived from the filename or from the
+        position in the listing. Containers are tolerated if the
+        protocol returns them.
+
+        On the tested DMC-G7 this requires playmode: call it inside
+        :meth:`media_mode` (in recmode the camera answers UPnPError 701
+        and ``LumixProtocolError`` is raised). The read is idempotent
+        and retried with the library's ``read_retries`` policy.
+        """
+        return self._read(
+            "get_media_list",
+            lambda: self._content_client.list_all("get_media_list"),
+        )
+
+    def discover_new_media(
+        self,
+        baseline: Collection[str] | Collection[CameraMediaItem],
+        *,
+        poll_interval: float = 1.0,
+        discovery_timeout: float = 30.0,
+    ) -> tuple[CameraMediaItem, ...]:
+        """Poll the ContentDirectory and return items not in the baseline.
+
+        New resources are identified exclusively by the difference
+        between the ``item_id`` sets (``after_ids - before_ids``); the
+        filename numbering is never used (it can have gaps) and no
+        ``N -> N+1`` or last-item logic is applied.
+
+        ``baseline`` is required: a collection of
+        :class:`CameraMediaItem` (e.g. a previous :meth:`get_media_list`
+        result) or a collection of item id strings. There is no implicit
+        baseline from the first enumeration: in the post-capture
+        workflow the new file may already be present in the first
+        listing, and absorbing it into the baseline would hide it. The
+        listing is rebuilt fully at every poll, pagination included.
+
+        The camera is polled every ``poll_interval`` seconds until new
+        items appear or ``discovery_timeout`` seconds elapse, in which
+        case ``LumixDiscoveryTimeoutError`` is raised. ContentDirectory
+        faults (e.g. UPnPError 701 while in recmode) propagate
+        immediately according to their semantics; only connection-type
+        errors are retried by the underlying ``_read`` policy.
+
+        Requires playmode (call inside :meth:`media_mode`). This method
+        never captures: ``capture()`` stays explicit and is called
+        exactly once by the caller between the baseline and this call.
+        """
+        self._require_connected()
+        if baseline is None:
+            raise TypeError(
+                "baseline is required: pass a previous get_media_list() "
+                "result or a collection of item ids"
+            )
+        if poll_interval < 0:
+            raise ValueError("poll_interval cannot be negative")
+        if discovery_timeout <= 0:
+            raise ValueError("discovery_timeout must be greater than zero")
+
+        baseline_ids: set[str] = set()
+        for entry in baseline:
+            if isinstance(entry, CameraMediaItem):
+                if entry.item_id is not None:
+                    baseline_ids.add(entry.item_id)
+            else:
+                baseline_ids.add(str(entry))
+
+        deadline = time.monotonic() + discovery_timeout
+        polls = 0
+        while True:
+            items = self.get_media_list()
+            polls += 1
+            new_items = tuple(
+                item
+                for item in items
+                if item.item_id is not None
+                and item.item_id not in baseline_ids
+            )
+            if new_items:
+                return new_items
+            if time.monotonic() >= deadline:
+                exc = LumixDiscoveryTimeoutError(
+                    "no new media item appeared within "
+                    f"{discovery_timeout:.1f}s of ContentDirectory polling "
+                    f"(baseline_count={len(baseline_ids)}, polls={polls})",
+                    baseline_count=len(baseline_ids),
+                    discovery_timeout=discovery_timeout,
+                    polls=polls,
+                )
+                self._record_error("discover_new_media", exc, heartbeat=False)
+                raise exc
+            if poll_interval:
+                time.sleep(poll_interval)
+
+    def download_media(
+        self,
+        uri: str,
+        destination: str | os.PathLike[str],
+    ) -> MediaDownloadResult:
+        """Download a resource using exactly the URI from its metadata.
+
+        ``uri`` must be the ``uri`` of a :class:`CameraResource` returned
+        by the ContentDirectory listing; it is never rebuilt from the
+        filename. On the tested G7 resource URIs point at port 50001.
+
+        The body is streamed chunk by chunk with no dependency on a
+        Content-Length header or on HTTP Range support (both absent or
+        unreliable on the tested DMC-G7). Data is written to a temporary
+        sibling file and atomically renamed to ``destination`` on
+        success, so the destination never keeps a partial file after an
+        error. ``destination`` is controlled by the caller. The library
+        does not validate the photographic content of the download: only
+        the transfer is performed. Transport errors raise
+        ``LumixTimeoutError``/``LumixConnectionError``; non-2xx HTTP
+        statuses raise ``LumixConnectionError``.
+        """
+        self._require_connected()
+        if not isinstance(uri, str) or not uri:
+            raise ValueError("uri must be a non-empty string")
+        try:
+            return self._content_client.download(
+                "download_media", uri=uri, destination=destination
+            )
+        except LumixError as exc:
+            self._record_error("download_media", exc, heartbeat=False, attempt=1)
+            raise
 
     def get_capabilities(self) -> CapabilityInfo:
         """Read the camera's advertised command and feature lists."""
@@ -790,8 +1014,9 @@ class LumixCamera:
         )
 
     def close(self) -> None:
-        """Stop keepalive, close the HTTP session and reset local state."""
+        """Stop keepalive, close the HTTP sessions and reset local state."""
         with self._lifecycle_lock:
+            self._content_client.close()
             if self.connection_state is ConnectionState.DISCONNECTED:
                 self._transport.close()
                 return
@@ -874,53 +1099,20 @@ class LumixCamera:
             if self._stop_event.wait(delay):
                 break
 
-            state: CameraState | None = None
-            for attempt in range(1, self.keepalive_retries + 2):
-                if self._stop_event.is_set():
+            if not self._playmode_gate.acquire(blocking=False):
+                # A media_mode() section is active: defer the heartbeat
+                # without advancing the schedule so it is not lost. The
+                # stop event is polled so close() still wakes promptly.
+                if self._stop_event.wait(0.2):
                     break
-                try:
-                    state = self._request_state(
-                        operation="heartbeat_getstate", heartbeat=True
-                    )
-                except LumixError as exc:
-                    self._record_error(
-                        "heartbeat_getstate",
-                        exc,
-                        heartbeat=True,
-                        attempt=attempt,
-                    )
-                    LOGGER.warning(
-                        "heartbeat_failed host=%s attempt=%d/%d error=%s",
-                        self.host,
-                        attempt,
-                        self.keepalive_retries + 1,
-                        exc,
-                    )
-                    if attempt > self.keepalive_retries:
-                        occurred_at = datetime.now(timezone.utc)
-                        with self._state_lock:
-                            if self._connection_state is ConnectionState.CONNECTED:
-                                self._connection_state = ConnectionState.CONNECTION_LOST
-                        LOGGER.error(
-                            "connection_lost host=%s timestamp=%s cause=%s",
-                            self.host,
-                            occurred_at.isoformat(timespec="milliseconds"),
-                            exc,
-                        )
-                        return
-                    if self._stop_event.wait(self.keepalive_retry_delay):
-                        break
-                else:
-                    with self._state_lock:
-                        self._camera_state = state
-                        self._last_heartbeat_at = state.received_at
-                    LOGGER.debug(
-                        "heartbeat_ok host=%s timestamp=%s",
-                        self.host,
-                        state.received_at.isoformat(timespec="milliseconds"),
-                    )
-                    break
+                continue
+            try:
+                self._heartbeat_once()
+            finally:
+                self._playmode_gate.release()
 
+            if self.connection_state is ConnectionState.CONNECTION_LOST:
+                break
             if self._stop_event.is_set():
                 break
             next_due += self.keepalive_interval
@@ -928,6 +1120,54 @@ class LumixCamera:
             if next_due <= now_monotonic:
                 next_due = now_monotonic + self.keepalive_interval
         LOGGER.debug("keepalive_stopped host=%s", self.host)
+
+    def _heartbeat_once(self) -> None:
+        state: CameraState | None = None
+        for attempt in range(1, self.keepalive_retries + 2):
+            if self._stop_event.is_set():
+                break
+            try:
+                state = self._request_state(
+                    operation="heartbeat_getstate", heartbeat=True
+                )
+            except LumixError as exc:
+                self._record_error(
+                    "heartbeat_getstate",
+                    exc,
+                    heartbeat=True,
+                    attempt=attempt,
+                )
+                LOGGER.warning(
+                    "heartbeat_failed host=%s attempt=%d/%d error=%s",
+                    self.host,
+                    attempt,
+                    self.keepalive_retries + 1,
+                    exc,
+                )
+                if attempt > self.keepalive_retries:
+                    occurred_at = datetime.now(timezone.utc)
+                    with self._state_lock:
+                        if self._connection_state is ConnectionState.CONNECTED:
+                            self._connection_state = ConnectionState.CONNECTION_LOST
+                    LOGGER.error(
+                        "connection_lost host=%s timestamp=%s cause=%s",
+                        self.host,
+                        occurred_at.isoformat(timespec="milliseconds"),
+                        exc,
+                    )
+                    return
+                if self._stop_event.wait(self.keepalive_retry_delay):
+                    break
+            else:
+                with self._state_lock:
+                    self._camera_state = state
+                    self._last_heartbeat_at = state.received_at
+                LOGGER.debug(
+                    "heartbeat_ok host=%s timestamp=%s",
+                    self.host,
+                    state.received_at.isoformat(timespec="milliseconds"),
+                )
+                break
 
     def _require_connected(self) -> None:
         state = self.connection_state

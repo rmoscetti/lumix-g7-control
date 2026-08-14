@@ -1,26 +1,21 @@
 # Usage guide
 
-This guide covers practical use of `lumix-g7-control` with a Panasonic
-DMC-G7. The behavior described here was tested on a DMC-G7 running firmware
-D2.80.
+Practical use of `lumix-g7-control` on a Panasonic DMC-G7. All behavior here
+was tested on firmware D2.80.
 
-The [README](../README.md) contains the full API reference and value tables.
-This guide focuses on how to use the library safely and on camera behaviors
-that are easy to misread from the CGI responses alone.
+The [README](../README.md) is the API overview. This guide focuses on safe use
+and G7 behavior that CGI responses alone can hide.
 
 ## Before you start
 
-The camera must be reachable by IP. The default host used by the library is:
+The camera must be reachable by IP. Default host:
 
 ```text
 192.168.54.1
 ```
 
-The exposure tests for this project were performed with the physical mode
-dial on **M**. Other modes may limit or change exposure settings.
-
-Focus-area placement and one-shot autofocus were tested with the physical
-focus selector on **MF**.
+Exposure tests used the physical dial on **M**. Focus placement and one-shot
+AF used the focus selector on **MF**.
 
 Use the context manager when possible:
 
@@ -32,7 +27,7 @@ with LumixCamera("192.168.54.1") as camera:
     print(state.camera_mode, state.battery)
 ```
 
-The context manager calls `connect()` on entry and `close()` on exit.
+The context manager connects on entry and closes on exit.
 
 ## Connection
 
@@ -44,16 +39,14 @@ recmode
 getstate
 ```
 
-The session is accepted only when `getstate` reports:
+Connection is accepted only when `getstate` reports:
 
 ```text
 cammode=rec
 ```
 
-`recmode` is the Panasonic remote recording mode. It is not the same thing as
-the physical M position on the exposure dial.
-
-A basic connection without a context manager looks like this:
+`recmode` is Panasonic's remote recording mode, not the physical **M** dial
+position. Without a context manager:
 
 ```python
 from lumix_g7 import LumixCamera
@@ -69,10 +62,8 @@ finally:
 
 ## Writing settings safely
 
-Read operations may retry connection failures. Camera-changing writes do not.
-
-For settings with matching getters, use a read-write-read pattern when the
-exact applied value matters:
+Reads may retry connection failures; camera-changing writes do not. When the
+exact applied value matters, read it back:
 
 ```python
 from lumix_g7 import LumixCamera
@@ -89,7 +80,7 @@ with LumixCamera("192.168.54.1") as camera:
     assert restored.raw_value == initial.raw_value
 ```
 
-This pattern does not apply literally to every operation:
+Exceptions to the simple read-write-read pattern:
 
 - `set_white_balance_temperature()` uses two write requests;
 - `set_focus_position()` returns the camera-confirmed coordinates directly;
@@ -123,18 +114,14 @@ iso = camera.get_iso()
 print(iso.iso, iso.automatic, iso.raw_value)
 ```
 
-Numeric strings are normalized before the request. For example, `"0800"` is
-sent as `"800"`.
-
-The following G7-specific cases are rejected by the library because the
-camera does not apply them as requested:
+Numeric strings are normalized (`"0800"` → `"800"`). The library rejects
+values the tested G7 does not apply as requested:
 
 - 100, 125 and 160 end up at ISO 200;
 - `i_iso` is accepted by the camera but leaves ISO in automatic mode.
 
-With the camera set to 1/3-EV ISO steps, the exposed values above were
-applied exactly. If the camera is switched to 1-EV steps, third-stop values
-may be rounded by the camera. Read back with `get_iso()` when that matters.
+With 1/3-EV ISO steps, the listed values applied exactly. At 1-EV steps the
+camera may round third-stop values; use `get_iso()` to confirm.
 
 The CGI request is:
 
@@ -151,7 +138,7 @@ get_shutter_speed() -> ShutterSpeedSetting
 set_shutter_speed(value: str) -> CommandResult
 ```
 
-The setter accepts either the display form or the Panasonic raw fraction:
+Accepted forms: display value or Panasonic raw fraction.
 
 ```python
 camera.set_shutter_speed("1000")       # 1/1000 s
@@ -221,11 +208,12 @@ These are the 54 values accepted by `set_shutter_speed()`:
 | `"40s"` | 40 s | `-1450/256` |
 | `"50s"` | 50 s | `-1536/256` |
 
-The same mapping is exported as `SHUTTER_DISPLAY_BY_RAW`. Entries known to the protocol but deliberately rejected by the setter are collected in `SHUTTER_SPEED_UNSUPPORTED`.
+The mapping is exported as `SHUTTER_DISPLAY_BY_RAW`; rejected protocol values
+are listed in `SHUTTER_SPEED_UNSUPPORTED`.
 
 ### Fastest applied shutter speed
 
-On the tested G7, 1/4000 s is the fastest value that is physically applied.
+The tested G7 physically applies at most 1/4000 s.
 
 Requests for:
 
@@ -238,11 +226,8 @@ Requests for:
 1/16000
 ```
 
-can be accepted and echoed by the CGI while the camera display remains at
-1/4000. The library rejects those values instead of reporting a misleading
-success.
-
-Bulb is present in the raw mapping but is not part of the 0.1.0 API.
+can be echoed by CGI while the camera stays at 1/4000. The library rejects
+these values. Bulb is mapped but not exposed in 0.1.0.
 
 ### Long exposures
 
@@ -309,9 +294,8 @@ Accepted input forms include:
 | f/20 | `2219` | `2219/256` |
 | f/22 | `2304` | `2304/256` |
 
-These are protocol keys, not a guarantee that every mounted lens can use every value. The current lens and focal length determine the physically available range.
-
-A value known to the Panasonic table may still be outside the current lens range.
+These are protocol keys. The mounted lens and focal length determine the
+actual range.
 
 Check the lens limits when needed:
 
@@ -334,14 +318,10 @@ mode=setsetting&type=focal&value=<key>/256
 ```
 
 Sending the bare key directly to the tested G7 produced `err_param`.
-`set_aperture()` accepts a bare integer as Python input but converts it to the
-fraction form before sending it.
-
-On one tested lens/focal-length combination, requests below the available
-limit were clamped by the camera to about f/4.1.
-
-For known raw keys, `get_aperture()` uses the nominal f-number table. Unknown
-raw keys use the protocol formula as a fallback.
+`set_aperture()` accepts a bare integer but sends the fraction form. On one
+tested lens/focal-length combination, values below the available limit clamped
+to about f/4.1. `get_aperture()` uses the table for known keys and a formula
+fallback for unknown keys.
 
 ## Picture quality
 
@@ -374,11 +354,8 @@ print(quality.includes_jpeg)
 print(quality.jpeg_quality)
 ```
 
-The G7 menu also advertises `mpo_fine` and `mpo_standard`, but marks them
-disabled. They are not exposed by the API.
-
-A tested `raw_fine` capture produced a JPG and RW2 sharing the same file
-number.
+`mpo_fine` and `mpo_standard` are advertised but disabled. A tested
+`raw_fine` capture produced a JPG and RW2 with the same number.
 
 ## White balance
 
@@ -410,13 +387,9 @@ current = camera.get_setting("whitebalance")
 print(current.raw_value)
 ```
 
-The six presets were checked on the camera display.
-
-`white_set1` through `white_set4` and white-balance fine adjustment are not
-part of the 0.1.0 API.
-
-`color_temp` is not accepted as a direct preset by `set_white_balance()`.
-Use `set_white_balance_temperature()` instead.
+All six presets were checked on the camera display. Custom slots and WB fine
+adjustment are not exposed. Use `set_white_balance_temperature()` for
+`color_temp`.
 
 ### Kelvin
 
@@ -440,12 +413,8 @@ mode=setsetting&type=whitebalance&value=color_temp
 mode=setsetting&type=whitebalance&value=color_temp&value2=<kelvin>
 ```
 
-The method sends both.
-
-A single combined write from another preset may return `ok` without applying
-the requested temperature. The two-step sequence avoids that behavior.
-
-2500 K, 5000 K and 10000 K were checked on the camera display.
+The method sends both. A single combined write can return `ok` without
+applying the temperature. 2500 K, 5000 K and 10000 K were verified on display.
 
 To read the numeric temperature back:
 
@@ -460,7 +429,7 @@ if item is not None:
     print(item.attributes.get("option2"))
 ```
 
-The numeric Kelvin value is stored in the menu item's `option2` attribute.
+Kelvin is in the menu item's `option2` attribute.
 
 ## Focus
 
@@ -480,8 +449,8 @@ camctrl&type=touch_trace&value=continue&value2=X/Y
 camctrl&type=touch_trace&value=stop&value2=X/Y
 ```
 
-Coordinates are integer Panasonic protocol units in the range 0..1000. They
-are not normalized full-frame coordinates.
+Coordinates are Panasonic raw integers from 0..1000, not normalized frame
+coordinates.
 
 Example:
 
@@ -498,16 +467,10 @@ reachable X: about 296..703
 reachable Y: about 278..721
 ```
 
-Requests outside the reachable area are clamped by the camera. Inside the
-area, returned positions are close to 1:1 with occasional one-unit rounding.
-
-These tests were performed with the physical focus selector on **MF**.
-
-`FocusPosition` contains both the requested coordinates and the coordinates
-confirmed by the camera.
-
-Occasional `err_reject` responses were seen while the camera was busy. The
-library does not retry those writes automatically.
+Outside values are clamped; inside values are close to 1:1 with occasional
+one-unit rounding. Tests used the selector on **MF**. `FocusPosition` contains
+requested and confirmed coordinates. Busy-camera `err_reject` responses are
+not retried automatically.
 
 ### One-shot autofocus
 
@@ -523,15 +486,13 @@ The command is:
 camcmd&value=oneshot_af
 ```
 
-On the tested G7 it performs a momentary autofocus with the physical selector
-left on MF. It does not change the focus mode.
+On the tested G7 it performs momentary autofocus while the selector stays on
+MF. It does not change focus mode.
 
 ### MF assist
 
-MF-assist display commands tested on this G7 returned `err_reject` or
-`err_non_support`.
-
-There is no public MF-assist display API in 0.1.0.
+Tested MF-assist display commands returned `err_reject` or `err_non_support`,
+so 0.1.0 has no public MF-assist API.
 
 ## Capture
 
@@ -547,45 +508,138 @@ The method sends exactly one request:
 cam.cgi?mode=camcmd&value=capture
 ```
 
-A successful result means the CGI accepted the command:
+`ok` means CGI accepted the command:
 
 ```python
 result = camera.capture()
 print(result.result)  # ok
 ```
 
-It does not mean the file is already available through Wi-Fi.
-
-`capture()` is not idempotent and is never retried automatically.
+It does not mean the file is already visible. `capture()` is non-idempotent
+and is never retried automatically.
 
 ### Uncertain outcomes
 
-`LumixCaptureUncertainError` is raised when the command may have reached the
-camera but the result cannot be confirmed. This includes:
+`LumixCaptureUncertainError` means the command may have reached the camera but
+the result is unknown. Causes include:
 
 - timeout;
 - connection failure;
 - malformed XML;
 - XML without a valid `<result>`.
 
-For malformed protocol responses, the underlying `LumixProtocolError` is
-available as `cause`.
+Malformed responses keep the underlying `LumixProtocolError` in `cause`.
+Explicit Panasonic `err_*` replies remain `LumixCameraError`.
 
-An explicit Panasonic `err_*` response remains a `LumixCameraError` because
-the camera returned a defined result.
-
-Do not call `capture()` again blindly after `LumixCaptureUncertainError`.
-The camera may already have taken the photo.
+Do not retry blindly after `LumixCaptureUncertainError`; the photo may already
+exist.
 
 ### File availability
 
-`capture()` does not wait for a file and does not poll the camera's storage.
+`capture()` does not wait for storage. A new item may appear later;
+`discover_new_media()` polls until it appears or `discovery_timeout` expires.
 
-On the tested G7, Wi-Fi content discovery/listing showed noticeable delay and
-caching after a capture. This does not establish how long the physical SD
-write takes.
+## Media discovery and download
 
-File discovery and download are outside the 0.1.0 API.
+Media listing uses UPnP ContentDirectory (SOAP Browse, port 60606); downloads
+use HTTP resources on port 50001 on the tested G7.
+
+### Playmode requirement
+
+On the tested DMC-G7 (D2.80), Browse works in **playmode** and returns
+UPnPError 701 in recmode. Capture stays in recmode, so the workflow is:
+
+```python
+with camera.media_mode():            # enter playmode
+    baseline = camera.get_media_list()
+
+camera.capture()                     # exactly one request, in recmode
+
+with camera.media_mode():            # enter playmode again
+    new_items = camera.discover_new_media(baseline)
+
+    for item in new_items:           # can be more than one
+        resource = item.select_original()
+        if resource is None:
+            continue
+        camera.download_media(resource.uri, destination)
+```
+
+`media_mode()` enters playmode and always attempts to restore recmode. If
+restore fails, the final camera mode is unknown.
+
+Exit rules:
+
+- body success + recmode restore success -> normal exit;
+- body error + restore success -> the original body error propagates;
+- body error + restore error -> the original body error still propagates
+  and the restore error is logged, never masking the body error;
+- body success + restore error -> the restore error propagates (the
+  camera mode is not guaranteed if the restore fails, e.g. on connection
+  loss).
+
+### Listing
+
+```python
+with camera.media_mode():
+    items = camera.get_media_list()
+
+for item in items:
+    print(item.item_id, item.title, item.kind, item.upnp_class)
+    for resource in item.resources:
+        print(resource.uri, resource.protocol_info, resource.size)
+```
+
+`get_media_list()` paginates in pages of 50. It assumes neither one page nor
+an order. Identity is the camera's `item_id`, never filename or list position.
+Containers are accepted if returned.
+
+### Discovery
+
+```python
+new_items = camera.discover_new_media(baseline)
+```
+
+New items are the `item_id` set difference (`after_ids - before_ids`):
+
+- the filename numbering is **not** used: on the tested G7 it has gaps
+  (e.g. `1000184` is followed by `1000189`);
+- the camera's `UpdateID` is **not** used as a change signal: it stayed
+  unchanged after a new file appeared on the tested camera;
+- no `N -> N+1` or last-item logic is applied.
+
+`baseline` is required: a previous listing or item-id collection. It is never
+created implicitly after capture, because the new file may already be present.
+Each poll rebuilds the listing.
+
+Polling uses `poll_interval` (1 s default) until a new item appears or
+`discovery_timeout` (30 s default) expires. Protocol faults raise immediately;
+only connection failures use the read-retry policy. Discovery never calls
+`capture()`.
+
+### Download
+
+```python
+for item in new_items:
+    resource = item.select_original()  # CAM_ORG JPEG, CAM_RAW RAW, then video
+    if resource is None:
+        continue
+    camera.download_media(resource.uri, destination)
+```
+
+- URI: exactly the `<res>` metadata value, never rebuilt from a filename;
+- transfer: streamed; no Content-Length or Range requirement;
+- file: temporary sibling, atomically renamed on success;
+- content: transferred as-is, without photographic validation.
+
+Discovery may return several unordered items, so iterate over all of them.
+`select_original()` uses only listed resources, in this order: `CAM_ORG`,
+`CAM_RAW`, video, then the first resource.
+
+### Keepalive coordination
+
+`media_mode()` pauses keepalive heartbeats while playmode is active. The
+configured interval is unchanged.
 
 ## Camera state and information
 
@@ -605,8 +659,7 @@ print(state.remaining_pictures)
 
 ### Generic settings
 
-Use `get_setting()` when you need the raw Panasonic value for a setting that
-does not have a dedicated getter:
+Use `get_setting()` for a raw Panasonic value without a dedicated getter:
 
 ```python
 focus_mode = camera.get_setting("focusmode")
@@ -624,7 +677,7 @@ print(capabilities.camera_commands)
 print(capabilities.camera_specs)
 ```
 
-`supports_command()` and `supports_spec()` provide simple membership checks.
+`supports_command()` and `supports_spec()` are membership checks.
 
 ### Menus
 
@@ -637,7 +690,7 @@ if item is not None:
     print(item.attributes)
 ```
 
-`MenuInfo.find()` walks the nested `MenuItem` tree.
+`MenuInfo.find()` searches the nested menu tree.
 
 ### Lens information
 
@@ -652,23 +705,17 @@ print(lens.minimum_zoom, lens.maximum_zoom)
 
 ## Keepalive and connection loss
 
-While connected, the library sends `getstate` in the background every
-`keepalive_interval` seconds. The default is 300 seconds.
+While connected, background `getstate` runs every `keepalive_interval` seconds
+(300 s default). `media_mode()` pauses heartbeats.
 
-If a heartbeat fails, it is retried according to `keepalive_retries` and
-`keepalive_retry_delay`.
-
-When those attempts are exhausted, the connection state becomes:
+Failures use `keepalive_retries` and `keepalive_retry_delay`. After exhaustion:
 
 ```text
 CONNECTION_LOST
 ```
 
-The next camera operation raises `LumixConnectionLostError`.
-
-On the tested DMC-G7 (firmware D2.80), the remote session remained usable
-after five minutes without traffic. The camera's actual idle timeout is
-unknown.
+The next operation raises `LumixConnectionLostError`. The tested G7 (D2.80)
+stayed usable after five idle minutes; its actual idle timeout is unknown.
 
 Useful properties:
 
@@ -694,9 +741,10 @@ The main public exceptions are:
 | `LumixCameraError` | Panasonic returned an explicit error such as `err_param` or `err_reject`. |
 | `LumixNotConnectedError` | The operation requires an active session. |
 | `LumixConnectionLostError` | Keepalive exhausted its retry policy. |
+| `LumixDiscoveryTimeoutError` | `discover_new_media()` reached `discovery_timeout` without new items. |
 
-The library uses `TypeError` for the wrong Python input type and `ValueError`
-for unsupported values.
+Input errors use `TypeError` for wrong Python types and `ValueError` for
+unsupported values.
 
 ## Out of scope in 0.1.0
 
@@ -704,11 +752,9 @@ The public API does not include:
 
 - video control;
 - live view or streaming;
-- file discovery or download;
 - Bulb;
 - `white_set1` through `white_set4`;
 - white-balance fine adjustment;
 - MF-assist display control.
 
-These limits describe the current API, not every capability present in the
-Panasonic protocol.
+These are API limits, not a complete list of Panasonic protocol features.

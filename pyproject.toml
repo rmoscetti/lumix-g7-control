@@ -1,5 +1,5 @@
 [project]
-name = "lumix-g7"
+name = "lumix-g7-control"
 version = "0.1.0"
 description = "Experimental Python library for Panasonic Lumix DMC-G7 Wi-Fi control"
 readme = "README.md"

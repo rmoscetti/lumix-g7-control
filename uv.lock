@@ -95,7 +95,7 @@ wheels = [
 ]
 
 [[package]]
-name = "lumix-g7"
+name = "lumix-g7-control"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
