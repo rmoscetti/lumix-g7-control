@@ -132,10 +132,10 @@ WHITE_BALANCE_TEMPERATURE_STEP = 100
 class LumixCamera:
     """Panasonic Lumix DMC-G7 connection with automatic getstate keepalive.
 
-    The default ``keepalive_interval`` is 300 seconds: on the tested
-    DMC-G7 (firmware D2.80) the remote session remained usable after
-    about 18 minutes without traffic, so 300 s is a conservative
-    default, not a measured camera timeout.
+    The default ``keepalive_interval`` is 300 seconds. On the tested
+    DMC-G7 (firmware D2.80), the remote session remained usable after
+    five minutes without traffic; the camera's actual idle timeout is
+    unknown.
     """
 
     def __init__(

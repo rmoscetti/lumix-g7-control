@@ -666,10 +666,9 @@ CONNECTION_LOST
 
 The next camera operation raises `LumixConnectionLostError`.
 
-On the tested DMC-G7 (firmware D2.80) the remote session remained usable
-after about 18 minutes without traffic, so the minimum heartbeat actually
-required by the camera is not known. The 300-second default is a
-conservative value, not a measured camera timeout.
+On the tested DMC-G7 (firmware D2.80), the remote session remained usable
+after five minutes without traffic. The camera's actual idle timeout is
+unknown.
 
 Useful properties:
 

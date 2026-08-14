@@ -472,10 +472,9 @@ If a heartbeat fails, it is retried up to `keepalive_retries` times with
 the state becomes `CONNECTION_LOST`. The next camera operation raises
 `LumixConnectionLostError`.
 
-On the tested DMC-G7 (firmware D2.80) the remote session remained usable
-after about 18 minutes without traffic, so the minimum heartbeat actually
-required by the camera is still uncertain. The 300 s interval is a
-conservative default, not a measured camera timeout.
+On the tested DMC-G7 (firmware D2.80), the remote session remained usable
+after five minutes without traffic. The camera's actual idle timeout is
+unknown.
 
 ## What was tested on the G7
 
