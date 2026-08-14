@@ -104,7 +104,7 @@ and `__exit__()` calls `close()`.
 camera = LumixCamera(
     "192.168.54.1",
     timeout=5.0,
-    keepalive_interval=10.0,
+    keepalive_interval=300.0,
     keepalive_retries=2,
     keepalive_retry_delay=2.0,
     read_retries=2,
@@ -465,16 +465,17 @@ operation is still sent only once.
 ## Keepalive
 
 A connected camera runs a background `getstate` heartbeat every
-`keepalive_interval` seconds, 10 s by default.
+`keepalive_interval` seconds, 300 s by default.
 
 If a heartbeat fails, it is retried up to `keepalive_retries` times with
 `keepalive_retry_delay` between attempts. When those attempts are exhausted,
 the state becomes `CONNECTION_LOST`. The next camera operation raises
 `LumixConnectionLostError`.
 
-The G7 has also been observed to remain connected for some time without
-traffic, so the minimum heartbeat actually required by the camera is still
-uncertain. The 10 s interval is kept as the current conservative default.
+On the tested DMC-G7 (firmware D2.80) the remote session remained usable
+after about 18 minutes without traffic, so the minimum heartbeat actually
+required by the camera is still uncertain. The 300 s interval is a
+conservative default, not a measured camera timeout.
 
 ## What was tested on the G7
 

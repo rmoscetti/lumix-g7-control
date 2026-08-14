@@ -653,7 +653,7 @@ print(lens.minimum_zoom, lens.maximum_zoom)
 ## Keepalive and connection loss
 
 While connected, the library sends `getstate` in the background every
-`keepalive_interval` seconds. The default is 10 seconds.
+`keepalive_interval` seconds. The default is 300 seconds.
 
 If a heartbeat fails, it is retried according to `keepalive_retries` and
 `keepalive_retry_delay`.
@@ -666,9 +666,10 @@ CONNECTION_LOST
 
 The next camera operation raises `LumixConnectionLostError`.
 
-The tested G7 has also remained connected for periods without traffic, so the
-minimum heartbeat actually required by the camera is not known. The 10-second
-default is kept as a conservative value for 0.1.0.
+On the tested DMC-G7 (firmware D2.80) the remote session remained usable
+after about 18 minutes without traffic, so the minimum heartbeat actually
+required by the camera is not known. The 300-second default is a
+conservative value, not a measured camera timeout.
 
 Useful properties:
 
