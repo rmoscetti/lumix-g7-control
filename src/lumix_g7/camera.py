@@ -1,3 +1,21 @@
+"""
+Lumix G7 Vision — High-level camera interface
+
+Defines ``LumixCamera``, the main public interface used to control a Panasonic
+Lumix DMC-G7. The class coordinates the low-level CGI control client and media
+client, exposes camera settings as typed Python objects, manages connection
+state and keepalive, and provides safe transitions between recording and media
+playback modes.
+
+The module intentionally keeps protocol details behind a higher-level API:
+callers work with camera concepts such as ISO, aperture, shutter speed, media
+items, and connection state rather than constructing Panasonic HTTP requests
+directly.
+
+Author: Roberto Moscetti
+Version: 0.2.0
+"""
+
 from __future__ import annotations
 
 import logging
@@ -12,9 +30,9 @@ from typing import Callable, Iterator, Mapping, TypeVar
 
 import requests
 
-from ._content import _MediaHttpClient
-from ._transport import _CgiResponse, _CgiTransport
-from ._values import (
+from ._media_client import _MediaHttpClient
+from ._control_client import _CgiResponse, _CgiTransport
+from ._setting_values import (
     SHUTTER_DISPLAY_BY_RAW,
     SHUTTER_RAW_BY_DISPLAY,
     normalize_shutter_raw,
@@ -66,10 +84,11 @@ ISO_SENSITIVITIES = frozenset(
 )
 ISO_AUTO_VALUES = frozenset({"auto"})
 
-#: Shutter raws the G7 declares/echoes but does NOT really apply:
-#: 1/5000..1/16000 (the camera clamps every value faster than 1/4000 to
-#: 1/4000, verified on the physical display) and Bulb (kept separate,
-#: not yet supported).
+# These shutter values are accepted or echoed by the protocol but are not
+# actually applied by the tested G7. Speeds faster than 1/4000 are silently
+# clamped to 1/4000 on the physical camera, while Bulb is not yet supported.
+# Keeping them explicit prevents protocol acceptance from being mistaken for
+# confirmed photographic behavior.
 SHUTTER_SPEED_UNSUPPORTED = frozenset(
     {
         "3158/256",
@@ -82,8 +101,9 @@ SHUTTER_SPEED_UNSUPPORTED = frozenset(
     }
 )
 
-#: Aperture keys declared by the sources (GMaster ApertureBinary) for
-#: ``setsetting&type=focal``. Display strings, e.g. "8" or "5.6".
+# Panasonic represents aperture settings with integer protocol keys rather
+# than the familiar f-number shown to photographers. This table translates the
+# documented keys into display values such as ``"5.6"`` and ``"8"``.
 APERTURE_BY_KEY = {
     392: "1.7",
     427: "1.8",
@@ -112,38 +132,39 @@ APERTURE_BY_KEY = {
 }
 APERTURE_BY_DISPLAY = {display: key for key, display in APERTURE_BY_KEY.items()}
 
-#: Picture quality values declared by the G7 allmenu
-#: (``setsetting&type=quality``) and confirmed on the real camera.
-#: ``mpo_fine``/``mpo_standard`` are declared but disabled (enable="no")
-#: on this camera, so they are not accepted.
+# Picture-quality values exposed by the G7 menu and confirmed on the physical
+# camera. Values advertised by the protocol but disabled on this model are not
+# accepted merely because they appear in the menu description.
 PICTURE_QUALITY_VALUES = frozenset(
     {"fine", "standard", "raw_fine", "raw_standard", "raw"}
 )
 
-#: Simple white balance presets declared by the G7 allmenu
-#: (``setsetting&type=whitebalance``). ``color_temp`` is NOT accepted as
-#: a direct preset by ``set_white_balance()``; Kelvin white balance is
-#: supported through ``set_white_balance_temperature()``. ``white_set1..4``
-#: and the fine adjustment are declared too but not supported yet.
+# White-balance presets that can be applied directly. Kelvin white balance is
+# handled separately because the camera requires a different two-step protocol
+# sequence for ``color_temp``.
 WHITE_BALANCE_PRESETS = frozenset(
     {"auto", "daylight", "cloudy", "shade", "halogen", "flash"}
 )
 
-#: Kelvin range/step declared by the G7 allmenu for
-#: ``whitebalance=color_temp`` (``min_val``/``max_val``/``step_val``),
-#: verified on the real camera (2500, 5000, 10000 confirmed on display).
+# Kelvin limits and increment advertised by the G7 menu and verified on the
+# physical camera. Keeping these limits explicit allows invalid requests to be
+# rejected before any command is sent.
 WHITE_BALANCE_TEMPERATURE_MIN = 2500
 WHITE_BALANCE_TEMPERATURE_MAX = 10000
 WHITE_BALANCE_TEMPERATURE_STEP = 100
 
 
 class LumixCamera:
-    """Panasonic Lumix DMC-G7 connection with automatic getstate keepalive.
+    """High-level connection to a Panasonic Lumix DMC-G7.
 
-    The default ``keepalive_interval`` is 300 seconds. On the tested
-    DMC-G7 (firmware D2.80), the remote session remained usable after
-    five minutes without traffic; the camera's actual idle timeout is
-    unknown.
+    ``LumixCamera`` is the public façade of the package. It owns the control and
+    media HTTP clients, tracks connection state, translates protocol responses
+    into typed models, and maintains the remote session with a background
+    ``getstate`` keepalive.
+
+    The default keepalive interval is 300 seconds. On the tested DMC-G7
+    (firmware D2.80), the remote session remained usable after five minutes
+    without traffic; the camera's actual idle timeout is unknown.
     """
 
     def __init__(
@@ -193,11 +214,14 @@ class LumixCamera:
 
         self._transport = _CgiTransport(host, timeout, _session_factory)
         self._content_client = _MediaHttpClient(host, timeout, _session_factory)
+        # State and lifecycle use separate locks because reading cached state is
+        # much more frequent than opening or closing the whole camera connection.
         self._state_lock = threading.RLock()
         self._lifecycle_lock = threading.Lock()
-        #: Serializes media_mode() sections and suspends the keepalive
-        #: worker while the camera is temporarily in playmode, so a
-        #: concurrent heartbeat getstate never interferes with discovery.
+
+        # ``media_mode()`` temporarily places the camera in playmode, where a
+        # simultaneous keepalive ``getstate`` could interfere with media access.
+        # This gate therefore serializes playmode sections and heartbeats.
         self._playmode_gate = threading.RLock()
         self._stop_event = threading.Event()
         self._keepalive_thread: threading.Thread | None = None
@@ -245,12 +269,14 @@ class LumixCamera:
     def connect(self) -> LumixCamera:
         """Initialize remote control and start the background keepalive.
 
-        Whenever the state is not already CONNECTED (including after a
-        ``CONNECTION_LOST`` state) this closes the previous CGI transport
-        and media HTTP client idempotently and opens a fresh pair of
-        sessions, so calling ``connect()`` again never reuses a stale
-        media session. It then runs ``req_acc`` -> ``recmode`` ->
-        ``getstate``, and on any failure closes both sessions again.
+        Reconnecting always creates fresh control and media sessions rather than
+        reusing potentially stale network state. The handshake requests access,
+        switches the camera to recording mode, and verifies the resulting state
+        before the connection is considered established.
+
+        Returning ``self`` allows the method to support Python's context-manager
+        protocol, so ``with LumixCamera(...) as camera:`` automatically connects
+        on entry and closes on exit.
         """
         with self._lifecycle_lock:
             if self.connection_state is ConnectionState.CONNECTED:
@@ -679,23 +705,17 @@ class LumixCamera:
         return self._command_result(response)
 
     def capture(self) -> CommandResult:
-        """Take one photo.
+        """Trigger exactly one physical exposure.
 
-        Sends ``camcmd&value=capture`` exactly once and is never
-        retried; it returns when the Panasonic CGI replies ``ok``. The
-        CGI response does not imply the file is already available: the
-        library does not wait for the photo file or poll the file
-        system, and the new file may not be immediately available
-        through ContentDirectory. Use :meth:`discover_new_media` inside
-        :meth:`media_mode` to poll for it up to ``discovery_timeout``.
+        A successful CGI reply confirms that the command was accepted, but it
+        does not mean the new image is already visible through the media
+        service. Media discovery is therefore a separate operation.
 
-        The command is not idempotent: every accepted command is one
-        physical shot. If the response is lost (timeout or connection
-        failure) or unparseable (invalid XML or a missing ``<result>``),
-        ``LumixCaptureUncertainError`` is raised: the camera may or may
-        not have taken the photo, so the command must not be blindly
-        resent. An explicit Panasonic ``err_*`` reply raises
-        ``LumixCameraError`` instead.
+        Capture is intentionally never retried automatically because it is not
+        idempotent: sending the command twice can create two photographs. If the
+        reply is lost or cannot be parsed, ``LumixCaptureUncertainError`` marks
+        the outcome as unknown so higher-level recovery can proceed without
+        blindly taking another image.
         """
         self._require_connected()
         try:
@@ -736,31 +756,16 @@ class LumixCamera:
     def media_mode(self) -> Iterator[LumixCamera]:
         """Temporarily switch the camera to playmode for media access.
 
-        Entering sends ``camcmd&value=playmode``; leaving sends
-        ``camcmd&value=recmode`` unconditionally (``finally``).
-        ``media_mode()`` always attempts to restore recmode on exit. If
-        the restoration fails, the camera mode is not guaranteed.
-        While the context is active the keepalive worker suspends its
-        heartbeats, so a concurrent getstate never interferes with the
-        content session; the default keepalive interval is unchanged.
+        The tested G7 exposes ContentDirectory browsing reliably in playmode,
+        whereas capture itself belongs in recmode. This context manager makes
+        that temporary state change explicit and always attempts to restore
+        recmode when the block exits.
 
-        On the tested DMC-G7 (firmware D2.80), the ContentDirectory
-        Browse used for media discovery succeeded in playmode; the same
-        Browse in recmode returned UPnPError 701 "No such object".
-        Capture itself happens in recmode; use this context for media
-        access (listing, discovery and download).
-
-        Exit semantics:
-
-        - body success + recmode restore success -> normal exit;
-        - body error + restore success -> the original body error
-          propagates;
-        - body error + restore error -> the original body error still
-          propagates and the restore error is logged, never masking the
-          body error;
-        - body success + restore error -> the restore error propagates
-          (the camera mode is not guaranteed if the restore fails, e.g.
-          on connection loss).
+        ``@contextmanager`` lets a generator implement Python's ``with``
+        protocol: execution pauses at ``yield`` while the caller's block runs,
+        then resumes for cleanup. If both the block and restoration fail, the
+        original block error remains primary so cleanup does not hide the cause
+        of the operation's failure.
         """
         self._require_connected()
         with self._playmode_gate:
@@ -1053,6 +1058,11 @@ class LumixCamera:
         return self._parse_camera_state(response)
 
     def _read(self, operation: str, request: Callable[[], T]) -> T:
+        """Execute an idempotent read with the configured retry policy.
+
+        Only connection-type failures that are safe to repeat are retried.
+        Camera writes use ``_write()`` instead and are deliberately sent once.
+        """
         self._require_connected()
         for attempt in range(self.read_retries + 1):
             try:
@@ -1092,6 +1102,12 @@ class LumixCamera:
         )
 
     def _keepalive_worker(self) -> None:
+        """Run periodic state reads until shutdown or confirmed connection loss.
+
+        ``time.monotonic()`` is used for scheduling because elapsed-time logic
+        should not be affected if the system clock is adjusted while the
+        program is running.
+        """
         next_due = time.monotonic() + self.keepalive_interval
         LOGGER.debug("keepalive_started host=%s", self.host)
         while True:
@@ -1100,9 +1116,9 @@ class LumixCamera:
                 break
 
             if not self._playmode_gate.acquire(blocking=False):
-                # A media_mode() section is active: defer the heartbeat
-                # without advancing the schedule so it is not lost. The
-                # stop event is polled so close() still wakes promptly.
+                # A media operation currently owns the camera mode. Deferring the
+                # heartbeat avoids changing camera state mid-discovery while still
+                # allowing ``close()`` to wake the worker promptly.
                 if self._stop_event.wait(0.2):
                     break
                 continue
@@ -1208,7 +1224,12 @@ class LumixCamera:
         *,
         csv_results: frozenset[str] | None = None,
     ) -> _CgiResponse:
-        """Send one write/command CGI without retries, recording failures."""
+        """Send one state-changing CGI command without automatic retries.
+
+        Writes are intentionally treated differently from idempotent reads:
+        repeating a command after an uncertain network failure could repeat a
+        real camera action.
+        """
         self._require_connected()
         try:
             return self._transport.request(

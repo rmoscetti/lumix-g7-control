@@ -1,3 +1,18 @@
+"""
+Lumix G7 Vision — Camera media client
+
+Implements the low-level media-access layer used to browse files exposed by
+the Panasonic Lumix G7 and to download their binary resources. Camera media
+are discovered through the UPnP ContentDirectory service, while downloads use
+the resource URLs returned by the camera itself.
+
+The module deliberately hides SOAP, DIDL-Lite, HTTP streaming, and temporary
+file handling from the higher-level camera API.
+
+Author: Roberto Moscetti
+Version: 0.2.0
+"""
+
 from __future__ import annotations
 
 import logging
@@ -23,13 +38,13 @@ from .models import CameraMediaItem, CameraResource, MediaDownloadResult
 
 LOGGER = logging.getLogger(__name__)
 
-#: Page size used to enumerate the ContentDirectory. The G7 answers
-#: NumberReturned < RequestedCount on the last page; the pagination loop
-#: never assumes a single page holds everything.
+# The ContentDirectory may contain more items than the camera returns in one
+# response. A fixed page size therefore limits each request while ``list_all()``
+# continues requesting subsequent pages until enumeration is complete.
 BROWSE_PAGE_SIZE = 50
 
-#: User-Agent the LumixLink 2.0 app used against the CDS service; kept
-#: because it is the reference client of the tested protocol.
+# This User-Agent matches the LumixLink 2.0 reference client used when the
+# tested G7 protocol behavior was characterized.
 CONTENT_USER_AGENT = "Panasonic Android/1 DM-CP"
 
 CONTENT_DIRECTORY_SERVICE = "urn:schemas-upnp-org:service:ContentDirectory:1"
@@ -37,11 +52,19 @@ SOAP_ACTION_BROWSE = f'"urn:schemas-upnp-org:service:ContentDirectory:1#Browse"'
 
 
 def _local_name(tag: str) -> str:
+    """Return an XML element name without its optional namespace prefix.
+
+    ``ElementTree`` represents namespaced tags as ``{namespace}name``. Media
+    responses use several XML namespaces, so comparing only the local name
+    keeps the parsing code independent of the namespace URI.
+    """
     return tag.rsplit("}", 1)[-1]
 
 
 @dataclass(frozen=True)
 class _BrowsePage:
+    """Normalized representation of one ContentDirectory Browse response."""
+
     items: tuple[CameraMediaItem, ...]
     number_returned: int | None
     total_matches: int | None
@@ -52,6 +75,13 @@ class _BrowsePage:
 def _parse_browse_page(
     operation: str, raw_response: str
 ) -> _BrowsePage:
+    """Parse one SOAP Browse response into camera media objects.
+
+    UPnP wraps the actual media catalogue in two XML layers: a SOAP envelope
+    contains a DIDL-Lite document describing media items and their resources.
+    Keeping that protocol-specific parsing here lets the rest of the package
+    work with ``CameraMediaItem`` and ``CameraResource`` objects instead.
+    """
     try:
         envelope = ET.fromstring(raw_response)
     except ET.ParseError as exc:
@@ -163,6 +193,7 @@ def _parse_browse_page(
 def _browse_body(
     object_id: str, start: int, count: int, sort_criteria: str
 ) -> str:
+    """Build the SOAP request body used to browse the ContentDirectory."""
     return f"""<?xml version="1.0" encoding="utf-8"?>
 <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">
  <s:Body>
@@ -180,17 +211,15 @@ def _browse_body(
 
 
 class _MediaHttpClient:
-    """HTTP client for the ContentDirectory (SOAP :60606) and for the
-    binary resources (:50001 on the tested G7).
+    """Provide serialized access to the camera media services.
 
-    The lifecycle mirrors ``_CgiTransport``: :meth:`open` creates the
-    HTTP session from the session factory (with ``trust_env=False`` like
-    the CGI transport), :meth:`close` destroys it, and both are
-    idempotent, so the same client instance can be reused across
-    connect/close cycles. All operations (SOAP Browse and binary
-    downloads) are serialized under one lock: the same ``requests.Session``
-    is never used concurrently, and :meth:`close` waits for an in-flight
-    download instead of closing the session underneath it.
+    The G7 exposes its media catalogue through a UPnP ContentDirectory service
+    and serves the corresponding image files as ordinary HTTP resources. One
+    reusable ``requests.Session`` is shared by both operations.
+
+    Access to that session is serialized with a re-entrant lock. This prevents
+    Browse requests, downloads, and ``close()`` from interfering with one
+    another while a network operation is in progress.
     """
 
     def __init__(
@@ -204,22 +233,30 @@ class _MediaHttpClient:
         self._session_factory = session_factory
         self._soap_url = f"http://{host}:60606/Server0/CDS_control"
         self._session: requests.Session | None = None
+        # One lock protects the shared HTTP session across browsing, downloads,
+        # opening, and closing. ``RLock`` also permits safe re-entry by the same
+        # thread if lifecycle code later needs to nest protected operations.
         self._request_lock = threading.RLock()
 
     def open(self) -> None:
+        """Open the reusable HTTP session if it is not already active."""
         with self._request_lock:
             if self._session is None:
                 session = self._session_factory()
+                # Camera traffic stays on the local network. Disabling environment
+                # proxy settings prevents ``requests`` from routing it elsewhere.
                 session.trust_env = False
                 self._session = session
 
     def close(self) -> None:
+        """Close the active HTTP session and return to a disconnected state."""
         with self._request_lock:
             session, self._session = self._session, None
             if session is not None:
                 session.close()
 
     def browse(self, operation: str, *, object_id: str, start: int, count: int) -> _BrowsePage:
+        """Request one page from the camera ContentDirectory."""
         body = _browse_body(object_id, start, count, "")
         headers = {
             "Content-Type": 'text/xml; charset="utf-8"',
@@ -286,14 +323,13 @@ class _MediaHttpClient:
     def list_all(
         self, operation: str, *, object_id: str = "0"
     ) -> tuple[CameraMediaItem, ...]:
-        """Paginated full enumeration.
+        """Enumerate all media items by following ContentDirectory pages.
 
-        Iterates StartingIndex until a page returns fewer items than
-        requested. No ordering assumption is made: pages are concatenated
-        and the loop also stops if the camera keeps repeating an already
-        seen page (defensive against servers that ignore StartingIndex).
-        ``TotalMatches``, when present, is used as an additional early
-        termination condition but is never the only source of truth.
+        UPnP Browse supports pagination through ``StartingIndex`` and
+        ``RequestedCount``. Enumeration stops when the returned page is short,
+        when ``TotalMatches`` confirms completion, or when the camera repeats a
+        page that has already been seen. The repeated-page guard prevents an
+        uncooperative server from creating an infinite loop.
         """
         items: list[CameraMediaItem] = []
         seen_ids: set[str] = set()
@@ -329,22 +365,18 @@ class _MediaHttpClient:
         uri: str,
         destination: str | os.PathLike[str],
     ) -> MediaDownloadResult:
-        """Stream a resource URI into a caller-controlled file.
+        """Download one camera resource without exposing a partial final file.
 
-        The whole operation (request, streaming and final rename) runs
-        under the request lock, so it never runs concurrently with a
-        SOAP Browse on the same session and :meth:`close` cannot close
-        the session while the download is in progress.
+        The URI is accepted only when it targets the configured camera host;
+        redirects are deliberately disabled so a download cannot silently move
+        to another server. The response body is streamed in chunks, which avoids
+        loading a potentially large RAW file entirely into memory.
 
-        The URI must target the camera host (defensive check; the URL is
-        otherwise used exactly as returned by the metadata, never rebuilt
-        from the filename). Redirects are not followed: the camera is the
-        only host allowed to serve the resource, and any 3xx is treated
-        as a failed download. Only HTTP 2xx responses are considered
-        successful. The body is streamed chunk by chunk with no
-        dependency on Content-Length or HTTP Range. Data is written to a
-        temporary sibling file and atomically renamed on success, so the
-        destination never holds a partial file after an error.
+        Data is first written to a temporary sibling file. ``os.replace()`` then
+        promotes that file to the requested destination only after the transfer
+        succeeds, so callers never mistake an incomplete download for a finished
+        image. The request lock also prevents browsing or ``close()`` from using
+        the shared session while the transfer is active.
         """
         parsed = urlsplit(uri)
         if parsed.scheme != "http" or (parsed.hostname or "").lower() != self.host.lower():

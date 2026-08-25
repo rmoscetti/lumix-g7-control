@@ -1,579 +1,764 @@
-# lumix-g7-control
+# Lumix G7 Vision
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="images/logo-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="images/logo-light.png">
-    <img src="images/logo-light.png"
-         alt="lumix-g7-control logo"
-         width="620">
+    <source media="(prefers-color-scheme: light)" srcset="images/logo.png">
+    <img src="images/logo.png" alt="Lumix G7 Vision logo" width="620">
   </picture>
 </p>
 
-`lumix-g7-control` is an experimental Python library for a Panasonic Lumix
-DMC-G7 over Wi-Fi. It controls the camera through `cam.cgi` and handles media
-through UPnP ContentDirectory plus the camera's download endpoint.
+<p align="center"><strong>CONTROL - ACQUIRE - ANALYZE</strong></p>
 
-The API covers connection, state, exposure settings, white balance, focus,
-single-photo capture, media discovery and download. It was developed and
-tested on a **DMC-G7 running firmware D2.80**. Other bodies or firmware may
-behave differently. The project is not affiliated with Panasonic.
+Lumix G7 Vision is a Python toolkit for using a Panasonic Lumix DMC-G7 in controlled computer vision experiments.
 
-The distribution is `lumix-g7-control`; import it as `lumix_g7`.
+The project connects camera programming with experimental image acquisition. It helps the operator prepare a fixed photographic setup, choose an exposure from real RAW measurements, acquire a reference and a time series, preserve the identity and timing of every image, and analyze the experiment later.
 
-## Scope of 0.1.0
+The central idea is simple:
 
-Included:
+> **In controlled computer vision, image acquisition is part of the measurement.**
 
-- connect and close a remote-control session;
-- background `getstate` keepalive;
-- read camera state, capabilities, menus and lens information;
-- set ISO, shutter speed, aperture, picture quality and white balance;
-- set Kelvin white balance;
-- place the AF area and run one-shot AF;
-- trigger one photo;
-- discover captured media files and download them over Wi-Fi.
+If software will later compare color, texture, brightness, shape, or other image features, changes between photographs should reflect the object being studied as much as possible. They should not be caused by an unnoticed change in zoom, focus, white balance, exposure, analysis area, or acquisition timing.
 
-Not included:
+Lumix G7 Vision was created to make these acquisition conditions explicit and reproducible.
 
-- video control;
-- live-view streaming;
-- Bulb;
-- custom white-balance slots and WB fine adjustment;
-- MF-assist display control.
+The project has been developed and hardware-tested with a **Panasonic Lumix DMC-G7 running firmware D2.80**. Other Panasonic cameras or firmware versions may behave differently. This project is not affiliated with Panasonic.
 
-Unsupported values are documented only where the camera's response can be
-misleading, for example when it clamps or ignores a request.
+## 1. Why camera control matters for computer vision
 
-## Installation
+A computer vision workflow is often described as if it begins when an image is loaded into software. In an experiment, it begins earlier.
 
-The project uses [uv](https://docs.astral.sh/uv/):
+Suppose a sample is photographed repeatedly while it changes over time. A later algorithm may detect changes in pixel intensity, color, texture, shape, or spatial patterns. Those measurements are meaningful only if the photographic conditions are sufficiently controlled for the purpose of the experiment.
+
+For this reason, Lumix G7 Vision treats several camera choices as part of the experimental method:
+
+- camera position and framing;
+- focal length and focus;
+- white balance;
+- region of interest, or ROI;
+- ISO and aperture chosen by the operator;
+- shutter speed selected from real RAW measurements;
+- acquisition timing;
+- the identity and history of every RAW file.
+
+Stable camera settings do not replace controlled illumination. They complement it. A controlled imaging experiment normally requires both a stable acquisition environment and a camera that does not silently change important parameters between time points.
+
+Lumix G7 Vision therefore does more than send commands to a camera. It connects those commands to the files and metadata needed to understand how each experimental image was produced.
+
+## 2. The workflow at a glance
+
+The recommended workflow has four stages:
+
+```text
+SETUP  ->  OPTIMIZE  ->  ACQUIRE  ->  OFFLINE
+```
+
+Each stage has one operational tool:
+
+| Stage | Tool | Purpose |
+| --- | --- | --- |
+| Setup | `tools/lumix_setup.py` | Define the fixed photographic geometry, white balance, focal length, and ROI. |
+| Optimize | `tools/lumix_optimize.py` | Keep ISO and aperture under operator control and search for a suitable shutter speed using real RAW images. |
+| Acquire | `tools/lumix_acquire.py` | Capture a reference and a time series on a fixed timeline. |
+| Offline | `tools/lumix_offline.py` | Validate, analyze, rebuild manifest indexes, or recover incomplete file transfers. |
+
+These tools are connected. The output of one stage becomes part of the input to the next:
+
+```text
+lumix_setup.py
+    |
+    v
+setup/setup.json
+    |
+    v
+lumix_optimize.py
+    |
+    +--> optimize/analysis.csv
+    +--> optimize/metrics.csv
+    |
+    v
+experiment/manifest.json
+    |
+    v
+lumix_acquire.py
+    |
+    +--> reference/RAW + sidecar JSON
+    +--> series/RAW + sidecar JSON
+    +--> updated manifest.json
+    |
+    v
+lumix_offline.py
+    |
+    v
+experiment/analysis.csv
+```
+
+The files are not only outputs. They carry the experimental choices forward so that the operator does not have to re-enter them at every stage.
+
+For a detailed, step-by-step explanation of every command and parameter, see the [User Guide](docs/USER_GUIDE.md).
+
+## 3. What each stage contributes
+
+### 3.1 Setup fixes the photographic geometry
+
+`lumix_setup.py` is used when the camera, target, illumination, framing, zoom, and focus have been arranged for the experiment.
+
+The tool captures a setup JPEG, reads the focal length, stores the selected white balance, and asks the operator to define the ROI that will later be measured in the RAW images.
+
+A completed setup contains:
+
+```text
+setup/
+    setup.jpg
+    setup_roi.jpg
+    setup.json
+```
+
+`setup.json` stores:
+
+```text
+focal_length_mm
+white_balance_kelvin
+roi
+```
+
+It deliberately does not store ISO, aperture, or shutter speed. Those belong to the acquisition configuration chosen in the next stage.
+
+### 3.2 Optimize chooses shutter from real RAW measurements
+
+`lumix_optimize.py` reads the completed setup.
+
+The operator chooses **ISO** and **aperture**. Lumix G7 Vision does not optimize them automatically because they are experimental and optical choices. ISO affects noise and amplification; aperture affects depth of field and diffraction.
+
+The software searches only the **shutter speed**. It does this by acquiring real RAW photographs at supported G7 shutter settings and measuring the sensor data inside the ROI.
+
+The optimization workspace records how the decision was made:
+
+```text
+optimize/
+    raws/
+    analysis.csv
+    metrics.csv
+```
+
+`metrics.csv` contains the compact measurements used to evaluate the exposure, including RAW exposure information, clipping, sharpness, and temporal SNR when deliberate same-setting replicas are acquired.
+
+`analysis.csv` contains more detailed information about the measured optimization RAW, including requested settings, settings read from the RAW metadata, ROI measurements, full-frame measurements, and sharpness.
+
+When the operator accepts a configuration, the tool creates the experiment and writes the selected settings to:
+
+```text
+experiment/manifest.json
+```
+
+The manifest then contains both the setup information and the final acquisition configuration:
+
+```text
+setup:
+    focal_length_mm
+    white_balance_kelvin
+    roi
+
+acquisition:
+    iso
+    aperture
+    shutter_seconds
+```
+
+### 3.3 Acquire runs the experiment on a fixed timeline
+
+`lumix_acquire.py` reads the experiment manifest. The operator does not re-enter the selected ISO, aperture, shutter speed, ROI, or focal length.
+
+The tool first acquires the reference image, then creates and executes the time-series plan.
+
+A typical experiment becomes:
+
+```text
+experiment/
+    manifest.json
+    reference/
+        DO....RW2
+        DO....json
+    series/
+        DO....RW2
+        DO....json
+        DO....RW2
+        DO....json
+        ...
+```
+
+Each normal time-series frame has an explicit `series_index`. This is the identity of its planned position in the experiment.
+
+The timeline is absolute. If the experiment was planned for 0, 10, 20, and 30 minutes, a delay does not move the later time points. A slot that is no longer valid becomes `MISSED` instead of being silently acquired late.
+
+This distinction is important when images will later be interpreted as observations of a process changing with time.
+
+### 3.4 Offline checks and analyzes the completed experiment
+
+`lumix_offline.py` works with data that have already been acquired.
+
+It provides four commands:
+
+| Command | What it does |
+| --- | --- |
+| `validate` | Checks whether manifest, RAW files, sidecars, and series state are internally consistent. |
+| `analyze` | Creates or replaces `experiment/analysis.csv` from the completed series frames. |
+| `rebuild-manifest` | Rebuilds the redundant reference and inventory indexes of an existing manifest from valid files. |
+| `recover` | Resolves an incomplete acquisition or download when recoverable provenance is present. This command can reconnect to the camera if the RAW still needs to be downloaded. |
+
+The name `offline` refers to post-acquisition work, but `recover` is the exception: it may require the camera because recovery can involve completing a download. It never repeats a physical capture.
+
+If an analysis itself is interrupted, there is no special resume state. Run `analyze` again. The analysis is reconstructed from the RAW files and their sidecars.
+
+## 4. How information is stored
+
+Lumix G7 Vision separates information according to what it describes.
+
+### `setup.json`
+
+Describes the approved photographic setup:
+
+- focal length;
+- white balance;
+- ROI and its image geometry.
+
+### `manifest.json`
+
+Describes the experiment as a whole:
+
+- experiment identity;
+- setup information;
+- selected ISO, aperture, and shutter speed;
+- reference file;
+- time-series plan;
+- a redundant inventory of acquired series files.
+
+### RAW sidecar `.json`
+
+Each acquired RAW has a JSON file with the same stem, for example:
+
+```text
+DO1000409.RW2
+DO1000409.json
+```
+
+The sidecar describes that individual acquisition. It stores information such as the requested camera settings, focal length, ROI, capture timestamp, and `series_index` when the RAW belongs to the time series.
+
+The sidecar is the primary per-RAW provenance record. The manifest inventory is a convenient index, not a replacement for the sidecar.
+
+### CSV files
+
+There are two different stages where an `analysis.csv` can appear:
+
+- `optimize/analysis.csv` describes the detailed RAW measurements made while evaluating the optimization result;
+- `experiment/analysis.csv` contains one row for each `COMPLETE` time point in the final experimental series.
+
+`optimize/metrics.csv` is a compact summary of the exposure and SNR measurements used during optimization.
+
+The User Guide explains these files and their columns in detail.
+
+## 5. Installation
+
+Lumix G7 Vision requires **Python 3.11 or newer**.
+
+The project uses `uv` for its development environment and dependency management.
+
+For the complete workflow from the source tree:
 
 ```sh
-uv sync
+uv sync --locked --all-extras
 ```
 
-Python 3.11 or newer is required. The only runtime dependency is
-`requests>=2.32,<3`.
+The core library depends on `requests`.
 
-## Network
+Optional groups provide:
 
-The camera only needs to be reachable by IP; a direct Wi-Fi connection is not
-required. The default host is `192.168.54.1`:
+```text
+analysis  -> rawpy, numpy
+operator  -> pillow
+```
+
+The Python distribution is named:
+
+```text
+lumix-g7-vision
+```
+
+while the package is imported as:
 
 ```python
-from lumix_g7 import LumixCamera
-
-camera = LumixCamera("192.168.54.1")
+import lumix_g7
 ```
 
-The verified HTTP ports on the tested DMC-G7 (firmware D2.80) are:
+### Version 0.2.0 and the four tools
 
-| Port | Purpose |
-|---|---|
-| `80` | `cam.cgi` control (state, settings, commands, capture) |
-| `60606` | ContentDirectory SOAP Browse (media listing / discovery) |
-| `50001` | media resource download |
+In version 0.2.0, the four operational tools are source-tree scripts. They are included in the source distribution, but they are not installed as command-line entry points by the wheel.
 
-These ports were verified on the tested DMC-G7 and may differ elsewhere.
-HTTP sessions use `trust_env=False`.
+For the full workflow, use a cloned repository or the source distribution and run the scripts from `tools/`.
 
-`connect()` runs `req_acc` → `recmode` → `getstate`. `recmode` is Panasonic's
-remote recording mode, not the physical **M** dial position. Exposure tests
-were run with the dial on **M**.
+Installing the wheel provides the `lumix_g7` Python library.
 
-## Quick start
+## 6. Camera preparation
+
+The tested camera is:
+
+- Panasonic Lumix DMC-G7;
+- firmware D2.80;
+- Wi-Fi remote-control mode;
+- physical exposure dial used in manual mode during development and validation.
+
+The default address is:
+
+```text
+192.168.54.1
+```
+
+The initial remote-control connection is time-sensitive on the tested G7. A practical sequence is:
+
+1. prepare the command on the computer;
+2. activate Wi-Fi remote control on the G7;
+3. connect the computer to the camera Wi-Fi network;
+4. run the command promptly.
+
+The project assumes that the physical imaging conditions have also been prepared for controlled acquisition. In particular, illumination, camera position, sample plane, framing, zoom, and focus should be appropriate for the experiment before the time series begins.
+
+## 7. Quick start
+
+This section shows the complete chain with minimal explanation. The User Guide explains every argument and every interactive prompt.
+
+Assume a study directory containing three workspaces:
+
+```text
+my_study/
+    setup/
+    optimize/
+    experiment/
+```
+
+### Step 1 - Setup
+
+```sh
+uv run python tools/lumix_setup.py my_study/setup \
+    --host 192.168.54.1 \
+    --white-balance-kelvin 5000
+```
+
+The tool guides the operator through the setup image and ROI selection.
+
+### Step 2 - Optimize
+
+Example with ISO 800 and f/8 selected by the operator:
+
+```sh
+uv run python tools/lumix_optimize.py \
+    my_study/setup \
+    my_study/optimize \
+    my_study/experiment \
+    --host 192.168.54.1 \
+    --iso 800 \
+    --aperture 8 \
+    --start-shutter 1 \
+    --max-shutter-seconds 4.0 \
+    --snr-esample 3
+```
+
+The tool measures real RAW images and proposes a shutter setting. The operator can accept the measured configuration or change ISO/aperture manually and measure again.
+
+### Step 3 - Acquire
+
+Example: acquire from time 0 to 60 minutes, with one planned time point every 10 minutes:
+
+```sh
+uv run python tools/lumix_acquire.py start \
+    my_study/experiment \
+    --host 192.168.54.1 \
+    --acquisition-minutes 60 \
+    --step-minutes 10
+```
+
+The start command first asks for the reference target and then for the experimental samples.
+
+Check the series state without connecting to the camera:
+
+```sh
+uv run python tools/lumix_acquire.py status my_study/experiment
+```
+
+Continue an interrupted series using the original plan:
+
+```sh
+uv run python tools/lumix_acquire.py resume \
+    my_study/experiment \
+    --host 192.168.54.1
+```
+
+`resume` does not move the planned timeline and does not repeat slots that are already complete.
+
+### Step 4 - Validate and analyze
+
+```sh
+uv run python tools/lumix_offline.py validate my_study/experiment
+```
+
+```sh
+uv run python tools/lumix_offline.py analyze my_study/experiment
+```
+
+The second command creates:
+
+```text
+my_study/experiment/analysis.csv
+```
+
+Only `COMPLETE` time points enter this final series table. `MISSED`, `FUTURE`, and unresolved slots are not converted into invented measurements.
+
+## 8. Scientific safeguards built into the workflow
+
+Several rules are deliberately conservative.
+
+### ISO and aperture remain operator choices
+
+The software does not automatically search ISO or aperture. They can affect the scientific and optical character of the image, not only its brightness.
+
+### Shutter is searched on the camera's real discrete settings
+
+The optimizer does not invent arbitrary continuous shutter values. It works with settings the G7 can actually apply.
+
+### Requested settings are checked against RAW metadata
+
+A camera command being accepted is not enough to prove that the requested value was physically applied. Lumix G7 Vision records both the requested settings and the settings decoded from the RAW metadata and can report whether they match.
+
+### ROI geometry survives the JPEG to RAW size difference
+
+The setup JPEG and visible RAW sensor area have slightly different dimensions. The ROI is therefore stored with normalized coordinates and mapped to the RAW geometry rather than copied as fixed pixel coordinates.
+
+### Time points are never identified by filename order
+
+A frame belongs to a time-series slot because its sidecar contains an explicit `series_index`. The project does not infer experimental identity from filenames, timestamps, media-list order, or nearest-time matching.
+
+### Missing time points remain missing
+
+A late resume does not shift the experiment forward. If a planned slot has expired without a valid acquisition, it is `MISSED`.
+
+### An uncertain capture is not automatically repeated
+
+A timeout after the shutter command may mean that the camera took the photograph but the computer did not receive the confirmation. Repeating the physical capture could create an unnoticed duplicate.
+
+Lumix G7 Vision therefore distinguishes:
+
+```text
+capture may have happened  -> do not repeat blindly
+file download failed       -> the same known file may be downloaded again
+```
+
+Recovery information is preserved so that the system can reconcile an incomplete state without inventing a new capture.
+
+### Temporal SNR uses deliberate technical replicas
+
+Temporal SNR is measured from multiple RAW images taken deliberately at the same settings and under the same scene conditions during optimization.
+
+Normal time-series frames are not used as SNR replicas. A sample may genuinely change between two time points, so treating those frames as technical replicas would mix camera noise with the phenomenon being studied.
+
+## 9. RAW measurements in one paragraph
+
+The optimizer works directly with sensor data rather than relying on the appearance of a processed JPEG.
+
+It examines the red, two green, and blue positions of the Bayer sensor pattern inside the ROI. It uses high percentiles of the green data to judge exposure, checks how many values are near saturation, computes a comparative sharpness metric, and can estimate temporal SNR from deliberate same-setting replicas.
+
+A quantity called `RAW_EV` summarizes how the measured RAW exposure differs from the project's target. The exact calculations and interpretation of every metric are explained in the User Guide. The README intentionally does not reproduce the full measurement reference.
+
+## 10. The Python library
+
+The four tools are the recommended way to run the complete experimental workflow, but the lower-level library is also public.
+
+A minimal connection example is:
 
 ```python
 from lumix_g7 import LumixCamera
 
 with LumixCamera("192.168.54.1") as camera:
     state = camera.get_state()
-    print(state.camera_mode, state.battery)
-
-    camera.set_iso(800)
-    camera.set_shutter_speed("60")
-    camera.set_picture_quality("fine")
+    print(state.camera_mode)
+    print(state.battery)
 ```
 
-Prefer the context manager: it connects on entry and closes on exit.
+The public package also exposes typed representations of camera state, settings, media resources, lens information, connection state, and package-specific exceptions.
 
-## Connection and session state
+The camera-control layer includes operations for settings, focus, capture, media discovery, and download. Higher-level modules implement acquisition, experiment state, recovery, ROI handling, RAW measurements, optimization, and analysis.
 
-```python
-camera = LumixCamera(
-    "192.168.54.1",
-    timeout=5.0,
-    keepalive_interval=300.0,
-    keepalive_retries=2,
-    keepalive_retry_delay=2.0,
-    read_retries=2,
-    read_retry_delay=0.2,
-    access_delay=2.0,
-    device_id="0",
-    device_name="Lumix Link Desktop",
-)
-```
+The detailed Python API belongs in developer-oriented documentation rather than in this README.
 
-| Member | Meaning |
-|---|---|
-| `connect()` | Opens the HTTP sessions (CGI control and media client), runs `req_acc` → `recmode` → `getstate`, checks `cammode=rec`, starts keepalive, and returns `self`. On failure both sessions are closed. |
-| `close()` | Stops keepalive and closes both HTTP sessions. |
-| `connection_state` | `DISCONNECTED`, `CONNECTING`, `CONNECTED`, `CONNECTION_LOST` or `CLOSING`. |
-| `is_connected` | `True` while the session is in `CONNECTED`. |
-| `keepalive_active` | Whether the keepalive thread is alive. |
-| `last_heartbeat_at` | Time of the last successful keepalive `getstate`. |
-| `access_info` | Parsed result of `req_acc`. |
-| `cached_state` | Most recent `CameraState` seen by `get_state()` or keepalive. |
-| `last_error` | Most recent recorded `FailureInfo`, or `None`. |
+## 11. Testing and hardware validation
 
-### Reads and writes
+Version 0.2.0 has an offline test suite of **1193 tests**, including tests that use real Panasonic G7 JPEG and RW2 fixtures distributed with the source package.
 
-Reads may retry connection failures according to `read_retries`. Writes are
-never retried automatically. Kelvin white balance still uses two writes, and
-focus placement uses three `touch_trace` writes.
+Hardware validation on a Panasonic DMC-G7 D2.80 has covered the main operational path:
 
-Read a setting back when the exact applied value matters. `set_focus_position()`
-already returns the camera-confirmed coordinates.
+- connection, state, settings, media listing, and clean close;
+- confirmed physical capture, discovery, RAW download, and RAW decoding;
+- pending provenance recovery and sidecar finalization;
+- `lumix_setup.py` with real JPEG, focal length, ROI, and `setup.json`;
+- `lumix_optimize.py` with real shutter search and deliberate temporal-SNR replicas;
+- `lumix_acquire.py` with a reference and a real time series;
+- interruption and `resume`, including a deliberately `MISSED` slot while preserving the original timeline.
 
-Camera-setting setters return `CommandResult`:
+A separate long-duration application-level keepalive test is still intended during a real laboratory acquisition. The camera Wi-Fi connection itself has been observed to remain active for more than 40 minutes after the first connection even without an active application session, so Wi-Fi persistence and library keepalive behavior are treated as separate questions.
 
-| Attribute | Meaning |
-|---|---|
-| `operation` | Library operation name. |
-| `result` | Panasonic result, normally `"ok"`. |
-| `raw_response` | Raw CGI response. |
-| `http_status` | HTTP status code. |
-| `duration_seconds` | Request duration. |
-| `received_at` | UTC timestamp. |
+## 12. Current scope
 
-`set_focus_position()` is the exception: it returns `FocusPosition`.
+Lumix G7 Vision currently focuses on controlled still-image experiments with the Panasonic DMC-G7.
 
-## ISO
+Version 0.2.0 includes:
 
-```python
-camera.set_iso(800)
-camera.set_iso("800")
-camera.set_iso("auto")
+- Wi-Fi camera control;
+- RAW + JPEG setup workflow;
+- ROI definition;
+- operator-selected ISO and aperture;
+- automatic shutter search from RAW measurements;
+- RAW exposure and clipping measurements;
+- comparative sharpness measurement;
+- deliberate temporal-SNR measurement;
+- reference acquisition;
+- absolute time-series planning;
+- explicit `series_index` identity;
+- status and resume support;
+- recovery of incomplete acquisition/download state;
+- offline validation and analysis;
+- real G7 fixtures for reproducible tests.
 
-iso = camera.get_iso()
-print(iso.iso, iso.automatic, iso.raw_value)
-```
+The following are deliberately outside the current active scope:
 
-`set_iso()` accepts these sensitivities:
+- automatic optimization of ISO or aperture;
+- automatic scientific ranking based on sharpness;
+- X-Rite/Pantone color calibration;
+- video workflows;
+- live-view computer vision;
+- Bulb exposure;
+- broad support for Panasonic camera models other than the tested G7;
+- treating normal time-series frames as technical SNR replicas.
+
+Color calibration is deliberately reserved for a later development phase rather than being part of the 0.2.0 acquisition workflow.
+
+## 13. Project structure
+
+The main repository areas are:
 
 ```text
-200, 250, 320, 400, 500, 640, 800, 1000, 1250, 1600, 2000, 2500,
-3200, 4000, 5000, 6400, 8000, 10000, 12800, 16000, 20000, 25600
+src/lumix_g7/     Python library
+tools/            four operational workflow tools
+tests/            automated tests
+tests/fixtures/   real G7 JPEG/RW2 test files
+docs/             user and developer documentation
+images/           project artwork
 ```
 
-and `"auto"`.
+The wheel contains the `lumix_g7` Python package. The source distribution also contains the tools, tests, real fixtures, images, and documentation.
 
-Numeric strings are normalized (`"0800"` → `"800"`). The library rejects
-values that the tested G7 does not apply as requested:
+## 14. Documentation
 
-- 100, 125 and 160 → the camera applies ISO 200;
-- `"i_iso"` → the camera stays in automatic ISO.
+Start here for the project overview, then continue with:
 
-`get_iso()` returns `IsoSetting`:
+- [User Guide](docs/USER_GUIDE.md) - complete operational workflow, every tool parameter, examples, file flow, troubleshooting, and Panasonic G7 reference tables.
+- Developer documentation - architecture and Python API documentation will be maintained separately from the operator workflow.
 
-| Attribute | Meaning |
-|---|---|
-| `iso` | Integer sensitivity, or `None` in automatic mode. |
-| `automatic` | `True` for automatic ISO. |
-| `raw_value` | Panasonic value such as `"800"` or `"auto"`. |
+The User Guide is intentionally more detailed than this README. It explains not only what command to run, but what each argument means, what files are created, where the parameters are stored, and how the output of one stage enters the next.
 
-## Shutter speed
+## 15. Where the project started - version 0.1.0
 
-`set_shutter_speed()` accepts the display value or Panasonic raw fraction:
+Lumix G7 Vision did not begin as a complete experimental imaging workflow. Its first public stage was [`lumix-g7-control`](https://github.com/rmoscetti/lumix-g7-control), released as version 0.1.0.
 
-```python
-camera.set_shutter_speed("60")        # 1/60 s
-camera.set_shutter_speed("2s")        # 2 s
-camera.set_shutter_speed("2560/256")  # 1/1000 s
+Version 0.1.0 was an experimental Python library focused on learning, testing, and stabilizing the Panasonic DMC-G7 Wi-Fi interface. Its main question was simple: **can a computer control this camera reliably enough to build reproducible software on top of it?**
+
+That version already provided the foundations that the present project still uses:
+
+- opening and closing a remote-control session;
+- a background `getstate` keepalive;
+- reading camera state, capabilities, menus, and lens information;
+- setting ISO, shutter speed, aperture, picture quality, and white balance;
+- setting white balance by Kelvin temperature;
+- positioning the focus area and triggering one-shot autofocus;
+- triggering a single photograph;
+- discovering new media on the camera and downloading it over Wi-Fi.
+
+It was intentionally a camera-control library, not yet a complete computer vision acquisition system. It did not include the setup, RAW exposure optimization, experiment manifest, explicit time-series identity, recovery model, offline analysis, or the four-tool workflow that now define Lumix G7 Vision.
+
+The original 0.1.0 scope also explicitly left out video control, live-view streaming, Bulb exposure, custom white-balance slots and fine adjustment, and MF-assist display control.
+
+The transition from 0.1.0 to 0.2.0 therefore represents more than a rename. The project moved from:
+
+```text
+computer -> camera control
 ```
 
-The setter accepts 54 values from 1/4000 s through 50 s. The complete raw/display mapping is in the [shutter speed reference table](docs/GUIDE.md#shutter-speed-reference-table).
+to:
 
-The tested G7 applies at most 1/4000 s. Faster requests can be echoed while
-the camera remains at 1/4000, so the setter rejects them. Bulb is not exposed
-in 0.1.0. Rejected raw values remain in `SHUTTER_DISPLAY_BY_RAW` and are listed
-in `SHUTTER_SPEED_UNSUPPORTED`.
-
-Long exposures are written as signed values and may be read back unsigned;
-`get_shutter_speed()` normalizes them automatically. Example: 2 s is written
-as `-256/256` and may return as `65280/256`.
-
-`get_shutter_speed()` returns `ShutterSpeedSetting` with `raw_value`,
-`display_value`, `seconds` and `bulb`.
-
-## Aperture
-
-`set_aperture()` accepts any of these forms:
-
-| Form | Example |
-|---|---|
-| display string | `"5.6"` |
-| raw integer key | `1280` |
-| raw key string | `"1280"` |
-| Panasonic fraction | `"1280/256"` |
-
-The library knows 24 aperture keys from f/1.7 through f/22. The complete key mapping is in the [aperture reference table](docs/GUIDE.md#aperture-reference-table).
-
-The table describes protocol keys, not every value a mounted lens can use.
-Check `get_lens_info()` and read back with `get_aperture()` when needed.
-
-Writes use `<key>/256`; the tested G7 rejected a bare key with `err_param`.
-
-`get_aperture()` returns `ApertureSetting` with `raw_value` and `f_number`.
-
-## Picture quality
-
-Accepted values:
-
-| Value | Output |
-|---|---|
-| `"fine"` | JPEG Fine |
-| `"standard"` | JPEG Standard |
-| `"raw_fine"` | RAW + JPEG Fine |
-| `"raw_standard"` | RAW + JPEG Standard |
-| `"raw"` | RAW only |
-
-```python
-camera.set_picture_quality("raw_fine")
-quality = camera.get_picture_quality()
-
-print(quality.includes_raw)
-print(quality.includes_jpeg)
-print(quality.jpeg_quality)
+```text
+computer -> controlled acquisition -> traceable experiment -> computer vision data
 ```
 
-`mpo_fine` and `mpo_standard` are advertised but disabled, so the API rejects
-them. On the tested G7, `raw_fine` produced a JPG and RW2 with the same number.
+The Python import name remains `lumix_g7`, but the distribution and project identity are now `lumix-g7-vision`.
 
-## White balance
+## 16. Future directions
 
-### Presets
+The following features are not part of version 0.2.0. They describe possible extensions of the present acquisition workflow while preserving a basic rule of Lumix G7 Vision: the original RAW files and their provenance remain the primary experimental record, while corrected, cropped, detected, or segmented images are reproducible derived products.
 
-```python
-camera.set_white_balance("daylight")
-```
+These ideas do not all require the same amount of development. A reasonable order of feasibility is shown below. The ranking refers to implementation effort and the amount of new scientific validation required, not to scientific importance.
 
-Accepted presets:
-
-| Value | Camera display |
-|---|---|
-| `"auto"` | AWB |
-| `"daylight"` | Sun |
-| `"cloudy"` | Cloud |
-| `"shade"` | Shade |
-| `"halogen"` | Light bulb |
-| `"flash"` | Flash |
-
-Read the active mode with:
-
-```python
-camera.get_setting("whitebalance")
-```
-
-Custom slots (`white_set1`..`white_set4`) and WB fine adjustment are not
-exposed. Use `set_white_balance_temperature()` for `color_temp`.
-
-### Kelvin
-
-```python
-camera.set_white_balance_temperature(5000)
-```
-
-Valid range: **2500 K to 10000 K, in steps of 100 K**.
-
-The tested G7 needs two writes: enter `color_temp`, then set the temperature.
-The method handles both. To read Kelvin back:
-
-```python
-camera.get_setting("whitebalance")  # raw_value == "color_temp"
-
-item = camera.get_current_menu().find(
-    "menu_item_id_whitebalance_color_temp"
-)
-if item is not None:
-    print(item.attributes.get("option2"))
-```
-
-## Focus
-
-### Focus-area position
-
-```python
-position = camera.set_focus_position(500, 500)
-print(position.confirmed_x, position.confirmed_y)
-```
-
-`x` and `y` are Panasonic raw coordinates from 0..1000, not normalized frame
-coordinates. On the tested G7, center is `500,500`; the reachable AF-area
-center was roughly:
-
-- X: 296..703
-- Y: 278..721
-
-Outside values are clamped. Inside the area, returned coordinates are close
-to 1:1 with occasional one-unit rounding. Tests used the physical selector on
-**MF**.
-
-`FocusPosition` stores requested and confirmed coordinates plus response data.
-
-### One-shot autofocus
-
-```python
-camera.trigger_one_shot_autofocus()
-```
-
-On the tested G7, `oneshot_af` performs momentary autofocus while the selector
-stays on MF. It does not change focus mode.
-
-## Capture
-
-```python
-result = camera.capture()
-print(result.result)
-```
-
-`capture()` sends one `camcmd&value=capture` request and never retries it.
-`"ok"` means the command was accepted, not that the file is already visible.
-
-An unconfirmed response is treated as uncertain:
-
-- timeout or connection failure → `LumixCaptureUncertainError`;
-- malformed XML or a response without `<result>` →
-  `LumixCaptureUncertainError`, with the underlying `LumixProtocolError` as
-  `cause`;
-- an explicit Panasonic `err_*` response → `LumixCameraError`.
-
-After `LumixCaptureUncertainError`, do not retry blindly: the photo may already
-exist. New files can appear in ContentDirectory later; `discover_new_media()`
-polls until a new item appears or `discovery_timeout` expires.
-
-In `raw_fine` mode, one tested capture produced a JPG and RW2 sharing the
-same file number.
-
-## Media discovery and download
-
-Media listing uses UPnP ContentDirectory; downloads use the resource URI the
-camera returns. On the tested G7, Browse works in playmode and returns UPnPError
-701 in recmode.
-
-`media_mode()` enters playmode and always attempts to restore recmode. If
-restore fails, the final mode is unknown. Capture stays in recmode, so the
-workflow is baseline → capture → discovery/download.
-
-Typical workflow:
-
-```python
-with camera.media_mode():
-    baseline = camera.get_media_list()
-
-camera.capture()
-
-with camera.media_mode():
-    new_items = camera.discover_new_media(baseline)
-
-    for item in new_items:                # can be more than one
-        resource = item.select_original()  # the original JPEG/RAW/video
-        if resource is None:
-            continue
-        camera.download_media(resource.uri, destination)
-```
-
-Methods:
-
-| Method | Purpose |
-|---|---|
-| `media_mode()` | Context manager that enters playmode and restores recmode on exit. |
-| `get_media_list()` | Enumerate all media items through ContentDirectory (paginated SOAP Browse on port 60606). |
-| `discover_new_media(baseline)` | Poll until items not in `baseline` appear; `LumixDiscoveryTimeoutError` on timeout. |
-| `download_media(uri, destination)` | Stream a resource URI to a caller-controlled file (port 50001). |
-
-Discovery compares `item_id` sets (`after_ids - before_ids`). It does not use
-filename order, N+1 logic, or `UpdateID`. The required baseline is the
-pre-capture listing (or a collection of item ids). Polling stops on a new item
-or `discovery_timeout`; protocol faults propagate immediately, while connection
-failures follow the read-retry policy.
-
-`download_media()` streams the exact metadata URI. It does not require
-Content-Length or HTTP Range. A temporary sibling file is atomically renamed on
-success, so a failed transfer does not leave a partial destination.
-
-Media types:
-
-| Type | Purpose |
-|---|---|
-| `CameraMediaItem` | One listing entry: `item_id`, `parent_id`, `title`, `kind`, `upnp_class`, `resources`. |
-| `CameraResource` | One `<res>` of an item: `uri`, `protocol_info`, `size`, `attributes`. |
-| `MediaDownloadResult` | Download outcome: bytes, HTTP status, content length, duration. |
-| `select_original()` | Pick the original representation: `CAM_ORG` (JPEG), then `CAM_RAW` (RAW), then the video resource, using only resources the camera actually listed. |
-
-## Read-only information
-
-| Method | Returns | Purpose |
-|---|---|---|
-| `get_state()` | `CameraState` | Current `getstate` data. |
-| `get_setting(name)` | `SettingValue` | One raw Panasonic setting. |
-| `get_iso()` | `IsoSetting` | ISO value and automatic flag. |
-| `get_shutter_speed()` | `ShutterSpeedSetting` | Shutter display value and seconds. |
-| `get_aperture()` | `ApertureSetting` | Aperture raw value and f-number. |
-| `get_picture_quality()` | `PictureQualitySetting` | JPEG/RAW interpretation. |
-| `get_capabilities()` | `CapabilityInfo` | Model, protocol version, advertised commands and specs. |
-| `get_all_menu()` | `MenuInfo` | Complete menu description. |
-| `get_current_menu()` | `MenuInfo` | Current menu values and enablement. |
-| `get_lens_info()` | `LensInfo` | Lens aperture limits and power-zoom information. |
-
-### CameraState
-
-Useful properties include:
-
-- `camera_mode`
-- `battery`
-- `sd_card_status`
-- `sd_memory`
-- `remaining_pictures`
-- `remaining_video`
-- `recording`
-- `sd_access`
-- `firmware_version`
-- `lens_status`
-
-The raw state mapping is available as `values`. `get(name, default)` and
-`state[name]` are also supported.
-
-### Other result types
-
-`CapabilityInfo` exposes model/protocol data plus `supports_command()` and
-`supports_spec()`. `LensInfo` exposes aperture, shutter and zoom limits.
-`MenuInfo.find(item_id)` searches the menu tree. `AccessInfo` contains the
-parsed `req_acc` fields.
-
-## Errors and retry behavior
-
-| Exception | Meaning |
-|---|---|
-| `LumixError` | Base library error. |
-| `LumixConnectionError` | HTTP request could not be completed. |
-| `LumixTimeoutError` | HTTP timeout. |
-| `LumixCaptureUncertainError` | Capture was sent but its result could not be confirmed. Do not retry blindly. |
-| `LumixProtocolError` | Camera response was invalid or did not match the expected protocol. |
-| `LumixCameraError` | Panasonic returned an explicit error result such as `err_param` or `err_reject`. |
-| `LumixNotConnectedError` | Operation requires an active session. |
-| `LumixConnectionLostError` | Keepalive exhausted its retries and marked the session lost. |
-| `LumixDiscoveryTimeoutError` | `discover_new_media()` polled until `discovery_timeout` without finding new items. |
-
-Input validation uses `TypeError` for wrong Python types and `ValueError` for
-unsupported values. Only connection-type read failures are retried; writes are
-not.
-
-## Keepalive
-
-While connected, a background `getstate` runs every `keepalive_interval`
-seconds (300 s by default). `media_mode()` pauses heartbeats while playmode is
-active.
-
-Failed heartbeats follow `keepalive_retries` and `keepalive_retry_delay`. After
-exhaustion the state becomes `CONNECTION_LOST`; the next operation raises
-`LumixConnectionLostError`.
-
-The tested DMC-G7 (D2.80) remained usable after five idle minutes. Its actual
-idle timeout is unknown.
-
-## What was tested on the G7
-
-Main hardware checks on the DMC-G7 (D2.80):
-
-| Area | Observation |
-|---|---|
-| Connection | `req_acc` → `recmode` → `getstate` works and `cammode=rec` confirms the remote mode. |
-| ISO | Full 1/3-EV sweep of the supported values; 100/125/160 clamp to 200 and `i_iso` behaves as auto. |
-| Shutter | 1/4000 is the fastest physically applied value; faster requests clamp. Long times are written signed and read back unsigned. |
-| Aperture | Fraction write works; usable range follows the mounted lens and focal length. |
-| Picture quality | Five exposed modes verified; `raw_fine` produced a JPG+RW2 pair. |
-| White balance | Six presets checked on the camera display; Kelvin checked at 2500, 5000 and 10000 K. |
-| Focus | `touch_trace` placement and the reachable AF-area range were measured; `oneshot_af` works in MF. |
-| Capture | Single capture physically verified; Wi-Fi file availability was not immediate. |
-| Media discovery | ContentDirectory Browse (SOAP, port 60606) verified in playmode; recmode answers UPnPError 701. New file discovered by `item_id` diff; `UpdateID` stayed unchanged; filename numbering has gaps. |
-| Media download | Resource URIs point at port 50001; body streamed without Content-Length; HTTP Range unreliable; the library transfers the binary content without validating the photographic structure. |
-| MF assist | Tested commands were rejected by this G7 and are not part of the public API. |
-
-Lower-level protocol observations are documented in `docs/GUIDE.md`.
-
-## Protocol sources and reverse engineering
-
-No public Panasonic DMC-G7 `cam.cgi` specification was used. The protocol was
-reconstructed from the open-source references below and then checked on the
-camera. No third-party source code is copied into this project.
-
-| Project | Studied file/function | Commit | Helped establish |
+| Feasibility order | Future feature | Expected difficulty | Why |
 |---|---|---|---|
-| [abichinger/pylumix](https://github.com/abichinger/pylumix) | [src/pylumix/core.py](https://github.com/abichinger/pylumix/blob/89a0da2e5f04c157f0ce9ffb77c63ad79bdb3356/src/pylumix/core.py) | [`89a0da2e`](https://github.com/abichinger/pylumix/commit/89a0da2e5f04c157f0ce9ffb77c63ad79bdb3356) | Access handshake (`req_acc`), generic get/set settings pattern. No focus/touch support. |
-| [palmdalian/python_lumix_control](https://github.com/palmdalian/python_lumix_control) | [lumix_control.py](https://github.com/palmdalian/python_lumix_control/blob/dea94a4bcf37c95c67fdd29adc3b9d95a235ab3b/lumix_control.py) | [`dea94a4b`](https://github.com/palmdalian/python_lumix_control/commit/dea94a4bcf37c95c67fdd29adc3b9d95a235ab3b) | Manual-focus `camctrl&type=focus`, `mf_asst` queries, rack-focus (one-dimensional lens position, not image coordinates). |
-| [peci1/lumix-link-desktop](https://github.com/peci1/lumix-link-desktop) | [Control.html](https://github.com/peci1/lumix-link-desktop/blob/59e98be8e87cd2da26a30de2e5fe5519165cd94d/Control.html) | [`59e98be8`](https://github.com/peci1/lumix-link-desktop/commit/59e98be8e87cd2da26a30de2e5fe5519165cd94d) | Setting names (`afmode`, `focusmode`, `mf_asst`, `mf_asst_mag`), AF-mode values, record-mode entry, UDP live view. |
-| [davidkim9/LumixController](https://github.com/davidkim9/LumixController) | [app/js/Lumix.js](https://github.com/davidkim9/LumixController/blob/26764f1ef1579fdd650f5d84d20894184d2f7cf2/app/js/Lumix.js) | [`26764f1e`](https://github.com/davidkim9/LumixController/commit/26764f1ef1579fdd650f5d84d20894184d2f7cf2) | Live view and mode routing; capture methods; example AF-mode values. |
-| [gphoto/libgphoto2](https://github.com/gphoto/libgphoto2) | [camlibs/lumix/lumix.c](https://github.com/gphoto/libgphoto2/blob/6361aa9cead68ebfb21cb65c445980ea21f6f2a8/camlibs/lumix/lumix.c) | [`6361aa9c`](https://github.com/gphoto/libgphoto2/commit/6361aa9cead68ebfb21cb65c445980ea21f6f2a8) | Shutter/aperture/ISO config writes, record-mode forcing, capability names (`oneshot_af_enable`, `touch_command_auto`, `af_size_change_pinch`). |
-| [Rambalac/GMaster](https://github.com/Rambalac/GMaster) | [Core/Camera/Lumix.cs](https://github.com/Rambalac/GMaster/blob/e181ab1684c10d853989beb3bf9361fe6a760639/Core/Camera/Lumix.cs), [Core/Camera/CameraProfile.cs](https://github.com/Rambalac/GMaster/blob/e181ab1684c10d853989beb3bf9361fe6a760639/Core/Camera/CameraProfile.cs) | [`e181ab16`](https://github.com/Rambalac/GMaster/commit/e181ab1684c10d853989beb3bf9361fe6a760639) | Touch/AF-area protocol (`FocusPointMove` ×1000, `touch_trace` stages), `MfAssistAf()` = `oneshot_af`, DMC-G7 profile (`ManualFocusAF`), aperture keys (`ApertureBinary`), long-exposure signed form. |
-| [Ultrawipf/qtpanaremote](https://github.com/Ultrawipf/qtpanaremote) | [mainwindow.cpp](https://github.com/Ultrawipf/qtpanaremote/blob/0a940180921aae45edcb4cca1511377a3abecc17/mainwindow.cpp) | [`0a940180`](https://github.com/Ultrawipf/qtpanaremote/commit/0a940180921aae45edcb4cca1511377a3abecc17) | Mode routing (video/picture/play). No AF implementation. |
+| 1 | Detailed User Guide | Very low | The operational workflow is now stable enough to document step by step, including every tool, parameter, file, output, and recovery path. |
+| 2 | Detailed Expert Guide | Low | The package architecture, public API, protocol behavior, provenance rules, recovery model, RAW analysis, tests, and design decisions are already defined and can be documented systematically. |
+| 3 | ROI cropping | Low | The ROI is already defined, normalized, stored, and transferred correctly between JPEG and RAW geometries. |
+| 4 | Object bounding-box detection | Low to moderate | Controlled lighting, fixed geometry, and a known ROI make object localization much easier than in unconstrained images. Simple computer vision methods can be tested before introducing trained models. |
+| 5 | Experiment-wide color calibration | Moderate | The workflow already includes a reference capture, but a correction model must be derived, validated, stored, and applied consistently without altering the original RAW files. |
+| 6 | Semantic segmentation | Moderate to high | Pixel-level segmentation requires a reliable method and, for CNN-based approaches, representative annotated images for training and validation. |
+| 7 | Agentic camera control | High and exploratory | The camera API already provides a deterministic foundation, but an agentic layer must also preserve capture safety, provenance, frozen timing, and explicit operator control. |
 
-The links point to the exact revisions that were inspected.
+This order is not a strict development schedule. For example, color calibration may be implemented before object detection if it becomes scientifically necessary for a particular experiment. The table instead indicates which extensions can most naturally build on information that Lumix G7 Vision already stores today.
 
-## Public constants
+### 16.1 Detailed User Guide
 
-These names are exported by `lumix_g7`:
+A complete User Guide is planned as the practical companion to the README. It should be written for students, researchers, and first-time users who may understand the scientific goal of an experiment without already knowing the camera protocol, the internal Python architecture, or the meaning of every command-line option.
 
-| Constant | Purpose |
-|---|---|
-| `ISO_SENSITIVITIES` | ISO sensitivities accepted by `set_iso()`. |
-| `ISO_AUTO_VALUES` | Automatic ISO value (`{"auto"}`). |
-| `SHUTTER_DISPLAY_BY_RAW` | Full Panasonic shutter raw/display mapping, including entries the setter rejects. |
-| `SHUTTER_SPEED_UNSUPPORTED` | Raw shutter entries deliberately rejected by the setter. |
-| `APERTURE_BY_KEY` | Known aperture raw-key/display mapping. |
-| `PICTURE_QUALITY_VALUES` | Picture-quality values accepted by the setter. |
-| `WHITE_BALANCE_PRESETS` | White-balance presets accepted by `set_white_balance()`. |
-| `WHITE_BALANCE_TEMPERATURE_MIN` | 2500 K. |
-| `WHITE_BALANCE_TEMPERATURE_MAX` | 10000 K. |
-| `WHITE_BALANCE_TEMPERATURE_STEP` | 100 K. |
-
-## Example
-
-`examples/capture_photo.py` shows the full single-shot workflow: connect,
-read/set camera state, focus, baseline, one capture, discovery/download, restore
-and close. It handles multiple new items and never retries an uncertain capture.
-
-`examples/food_timeseries.py` is a fixed-settings RAW time series: one frame
-every two minutes for two hours, as a simple controlled food/computer-vision
-acquisition example. Settings are restored at the end; focus is set once
-before the series.
-
-## Tests
-
-```sh
-uv run python -m unittest discover -s tests
-```
-
-The tests are mocked and do not contact a camera. They are split because the
-control and media paths use different protocols and lifecycle rules.
-
-- `test_lumix_control.py`: `cam.cgi` connection, settings, focus, capture,
-  keepalive, retries and errors.
-- `test_lumix_media.py`: ContentDirectory, playmode, discovery, download,
-  media-session lifecycle and example safety rules.
-
-The split keeps camera-control tests separate from file-transfer tests.
-
-## Project layout
+The guide should explain the complete workflow as a connected sequence rather than as four independent programs:
 
 ```text
-src/lumix_g7/       library
-tests/              mocked unit tests
-examples/           usage examples
-docs/GUIDE.md       user guide and verified G7 behavior
+setup
+    -> setup.json
+        -> optimize
+            -> metrics.csv / analysis.csv
+            -> experiment/manifest.json
+                -> acquire
+                    -> reference RAW + sidecar
+                    -> series RAW + sidecars
+                    -> updated manifest.json
+                        -> offline validation and analysis
 ```
 
-## License
+For each tool, the User Guide should describe:
 
-Apache License 2.0. See `LICENSE`.
+- what the tool is for;
+- what must already exist before it is run;
+- the complete command syntax;
+- every positional and optional parameter;
+- what each parameter means in experimental practice;
+- a complete worked example;
+- what the user should expect to see while the command is running;
+- which camera settings are read, changed, or preserved;
+- which files are created or updated;
+- where important parameters are stored;
+- which output becomes the input of the next stage;
+- what to do if the operation is interrupted or fails.
+
+The guide should also retain the practical Panasonic G7 reference material already established during development, including the supported ISO values, shutter-speed table, aperture table, white-balance options, picture-quality settings, focus behavior, slot states, and main error conditions. These tables are useful not only as reference material, but also as teaching material because they show how photographic concepts are represented by the camera protocol.
+
+Particular attention should be given to files such as `setup.json`, `manifest.json`, RAW sidecars, `metrics.csv`, and the two different `analysis.csv` files. A user should be able to understand not only where a parameter is stored, but also why it belongs there and which later stage reads it.
+
+### 16.2 Detailed Expert Guide
+
+A second, equally detailed guide is planned for advanced users, developers, and researchers who want to understand or extend Lumix G7 Vision beyond the standard workflow.
+
+This guide should explain the system from the inside while preserving the same educational style. It should not assume that the reader already knows the Panasonic CGI protocol, provenance design, RAW sensor analysis, or recovery logic.
+
+Topics should include:
+
+- package architecture and module responsibilities;
+- the public Python API and how the four operational tools use it;
+- Panasonic G7 connection, settings, media discovery, and download behavior;
+- why physical capture is treated as a non-idempotent operation;
+- the distinction between a confirmed, failed, and uncertain capture;
+- journal, pending provenance, final sidecar, and recovery states;
+- experiment planning, absolute timelines, `series_index`, `MISSED`, and resume semantics;
+- the distinction between authoritative per-RAW provenance and the redundant manifest index;
+- RAW decoding, CFA sites, normalization, percentiles, clipping, RAW_EV, sharpness, and temporal SNR;
+- how ROI coordinates move safely from JPEG geometry to RAW geometry;
+- test strategy, synthetic tests, real Panasonic G7 fixtures, and hardware validation;
+- design invariants that future code must preserve;
+- extension points for color calibration, cropping, object detection, segmentation, and agentic control.
+
+The purpose of the Expert Guide should be more than documenting functions. It should explain the reasons behind the architecture so that future contributors understand which behaviors are deliberate scientific or safety constraints and which parts can be changed freely.
+
+### 16.3 ROI cropping
+
+The ROI is currently used as a defined measurement region. A natural next step is to use the same stored ROI to generate consistent cropped images for downstream computer vision tasks.
+
+The crop should remain a derived product, not a replacement for the original image. The full RAW would remain the source of truth, while the saved normalized ROI would make it possible to reproduce the same crop across all images even when JPEG and RAW dimensions differ.
+
+This is the most immediately feasible extension because the required geometry is already part of the experiment record. It would also provide a clean input image for later object detection and segmentation, reducing the amount of irrelevant background presented to those methods.
+
+### 16.4 Object bounding-box detection
+
+A second extension is automatic identification of the objects being studied inside the acquisition area. In food experiments, for example, the image may contain several apple slices, fruit pieces, seeds, leaves, or other individual samples that should be followed separately.
+
+The first goal would be to identify each object with a bounding box:
+
+```text
+full image
+    -> experiment ROI
+        -> object 1 bounding box
+        -> object 2 bounding box
+        -> object 3 bounding box
+```
+
+A bounding box does not describe the exact contour of an object. It simply records the rectangular region that contains it. This is often sufficient for counting objects, extracting individual image regions, assigning persistent object identities, or preparing data for a later segmentation model.
+
+The controlled nature of Lumix G7 Vision makes this particularly attractive. Camera position, zoom, focus, illumination, exposure, and ROI are deliberately standardized. In many food-imaging experiments this may allow relatively simple image-processing methods to identify objects reliably before a trained neural network is considered.
+
+Any detected object coordinates should be stored together with the method and parameters used to obtain them. As with the main ROI, derived bounding boxes should be reproducible from the original acquisition rather than existing only in exported cropped images.
+
+### 16.5 Experiment-wide color calibration
+
+A planned extension is an operator-triggered color-calibration workflow based on a Pantone/X-Rite reference target.
+
+The intended idea is:
+
+1. acquire the color reference under the same geometry and illumination used for the experiment;
+2. derive and store an experiment-specific color profile or correction model;
+3. keep the original RAW files unchanged;
+4. apply the accepted profile consistently to images derived from every acquisition in that experiment.
+
+This would connect the reference capture already present in the workflow with a reproducible color-correction step. The profile itself, the method used to derive it, and the identity of the reference image should become part of the experiment record so that calibrated images can be regenerated later rather than existing only as processed files.
+
+Color calibration is more demanding than ROI cropping because the transformation must be scientifically validated. A correction that produces visually pleasing colors is not automatically suitable for quantitative analysis. The relationship between camera responses, the reference target, image development, and the final color space therefore needs to be made explicit and reproducible.
+
+### 16.6 Semantic segmentation
+
+Bounding boxes describe where an object is, but they do not identify its exact shape. Semantic segmentation would extend the analysis by assigning a class to individual pixels.
+
+For a food-imaging application, a segmentation map might distinguish, for example:
+
+```text
+background
+apple tissue
+peel
+cut surface
+bruised or discolored region
+other material
+```
+
+This could be implemented with convolutional neural networks (CNNs) or with other suitable segmentation methods. The choice should depend on the scientific question and on the available data rather than on a requirement to use deep learning.
+
+CNN-based semantic segmentation is placed later in the feasibility roadmap because it usually requires a curated set of representative images and reliable pixel-level annotations. Training data must cover the biological and visual variability expected in real experiments, and model performance must be evaluated independently before segmented areas are treated as measurements.
+
+The standardized acquisition produced by Lumix G7 Vision is an important advantage here. A segmentation model receives images with stable geometry, exposure, white balance, and timing rather than having to learn to compensate for avoidable acquisition variability. ROI cropping and object detection could also become preparatory stages for segmentation.
+
+### 16.7 Agentic camera control - possible Lumix G7 Vision AI
+
+A more exploratory direction is an agentic control layer built on top of the deterministic camera API and the four existing tools. This could remain a parallel project or eventually become a distinct extension such as **Lumix G7 Vision AI**.
+
+The aim would not be to replace the reproducible workflow with unconstrained automation. An agent could instead assist with tasks such as:
+
+- reading the current experiment state;
+- explaining camera or analysis diagnostics;
+- proposing the next safe operation;
+- helping the operator interpret optimization results;
+- coordinating camera actions within explicitly defined experimental limits;
+- checking that required experiment files and acquisition conditions are present before proceeding.
+
+Any agentic layer should preserve the safety rules already established by Lumix G7 Vision. In particular, it should never blindly repeat an uncertain physical capture, invent provenance, silently change a frozen time-series plan, or alter ISO and aperture without explicit operator intent.
+
+This direction has a different character from ROI cropping, calibration, detection, or segmentation. Those features transform or analyze image data. Agentic control would instead add a reasoning layer around the physical experiment itself. For that reason, it may be better developed as a parallel project until its safety boundaries and scientific role are sufficiently clear.
+
+## 17. License
+
+Lumix G7 Vision is released under the **Apache License 2.0**. See [LICENSE](LICENSE).

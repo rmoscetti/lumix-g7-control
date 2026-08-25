@@ -35,3 +35,8 @@ tmp/
 # OS noise
 Thumbs.db
 .DS_Store
+
+# Deliberate test fixtures (tracked despite *.JPG/*.RW2 ignore)
+!tests/fixtures/g7_sample_20mm.JPG
+!tests/fixtures/g7_sample_20mm.RW2
+!tests/fixtures/g7_sample_18mm_iso320_1s_f8.RW2

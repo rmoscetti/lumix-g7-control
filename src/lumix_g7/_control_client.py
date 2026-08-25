@@ -1,3 +1,15 @@
+"""
+Lumix G7 Vision — Camera control client
+
+Implements the low-level HTTP client used to communicate with the Panasonic
+``cam.cgi`` endpoint. The module serializes requests to the camera, translates
+network failures into package-specific exceptions, and normalizes Panasonic
+responses before they reach the higher-level camera API.
+
+Author: Roberto Moscetti
+Version: 0.2.0
+"""
+
 from __future__ import annotations
 
 import logging
@@ -23,6 +35,12 @@ LOGGER = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class _CgiResponse:
+    """Normalized result of a successful ``cam.cgi`` request.
+
+    Keeping transport metadata together with the parsed Panasonic response
+    gives higher layers a consistent record without exposing ``requests``
+    response objects throughout the package.
+    """
     operation: str
     url: str
     http_status: int
@@ -35,7 +53,13 @@ class _CgiResponse:
 
 
 class _CgiTransport:
-    """Serialized HTTP access and Panasonic response parsing for cam.cgi."""
+    """Provide serialized HTTP access to Panasonic ``cam.cgi``.
+
+    A camera connection is represented by one reusable ``requests.Session``.
+    Access to that session is protected by a re-entrant lock so concurrent
+    callers cannot interleave commands on a device that expects ordered
+    request/response exchanges.
+    """
 
     def __init__(
         self,
@@ -48,16 +72,24 @@ class _CgiTransport:
         self.timeout = timeout
         self._session_factory = session_factory
         self._session: requests.Session | None = None
+        # A re-entrant lock is used because session lifecycle and requests share
+        # the same synchronization boundary. ``RLock`` remains safe if future
+        # code needs to re-enter that boundary from the same thread.
         self._request_lock = threading.RLock()
 
     def open(self) -> None:
+        """Open the reusable HTTP session if it is not already active."""
         with self._request_lock:
             if self._session is None:
                 session = self._session_factory()
+                # The camera is reached directly on the local network. Ignoring
+                # proxy-related environment variables prevents ``requests`` from
+                # accidentally routing camera traffic through a system proxy.
                 session.trust_env = False
                 self._session = session
 
     def close(self) -> None:
+        """Close the active HTTP session and return to a disconnected state."""
         with self._request_lock:
             session, self._session = self._session, None
             if session is not None:
@@ -72,11 +104,20 @@ class _CgiTransport:
         csv_results: frozenset[str] | None = None,
         heartbeat: bool = False,
     ) -> _CgiResponse:
+        """Send one camera-control request and return a normalized response.
+
+        Network and protocol failures are translated into the exception types
+        exposed by ``lumix_g7.errors``. Some Panasonic commands legitimately
+        return CSV rather than XML; ``csv_results`` declares the accepted
+        leading result tokens for those commands.
+        """
         query = {"mode": mode}
         if params:
             query.update(params)
-        prepared = requests.Request("GET", self.url, params=query).prepare()
-        request_url = prepared.url or self.url
+        request_url = (
+            requests.Request("GET", self.url, params=query).prepare().url
+            or self.url
+        )
 
         with self._request_lock:
             session = self._session
@@ -182,6 +223,7 @@ class _CgiTransport:
         raw_response: str,
         csv_results: frozenset[str] | None,
     ) -> tuple[ET.Element | None, str, tuple[str, ...] | None]:
+        """Parse Panasonic XML responses, with explicit support for known CSV forms."""
         try:
             root = ET.fromstring(raw_response)
         except ET.ParseError as exc:

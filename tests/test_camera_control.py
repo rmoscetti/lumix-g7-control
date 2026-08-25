@@ -1,8 +1,17 @@
-"""Tests for the camera control path.
+"""
+Lumix G7 Vision — Camera control tests
 
-Covers connection/session lifecycle, ``cam.cgi`` state and settings, focus,
-capture, keepalive, retries, and errors. HTTP is fully mocked; no camera is
-contacted. Media discovery and downloads live in ``test_lumix_media.py``.
+Exercises the public camera-control path without contacting real hardware.
+HTTP traffic is simulated through a lightweight ``requests.Session`` fake so
+the tests can verify connection lifecycle, Panasonic CGI commands, setting
+validation, focus control, capture semantics, retries, keepalive behavior, and
+error propagation deterministically.
+
+Media enumeration and download behavior are tested separately. This file
+focuses on operations that belong to the camera-control interface itself.
+
+Author: Roberto Moscetti
+Version: 0.2.0
 """
 
 from __future__ import annotations
@@ -64,6 +73,7 @@ ALL_MENU_XML = (
 
 
 def make_response(body: str, *, status: int = 200) -> requests.Response:
+    """Build a minimal ``requests.Response`` suitable for CGI unit tests."""
     response = requests.Response()
     response.status_code = status
     response.url = "http://camera/cam.cgi"
@@ -73,7 +83,12 @@ def make_response(body: str, *, status: int = 200) -> requests.Response:
 
 
 class FakeSession:
-    """Minimal requests.Session fake for cam.cgi tests."""
+    """Deterministic stand-in for ``requests.Session`` used by control tests.
+
+    Responses or exceptions are consumed in sequence, while every request's
+    query parameters are recorded for later assertions. A lock keeps the fake
+    safe for tests that deliberately exercise concurrent camera operations.
+    """
 
     def __init__(
         self,
@@ -119,6 +134,7 @@ def camera_for(
     read_retries: int = 2,
     read_retry_delay: float = 0,
 ) -> LumixCamera:
+    """Create a ``LumixCamera`` wired entirely to the supplied fake session."""
     return LumixCamera(
         "camera",
         timeout=0.2,
@@ -133,6 +149,7 @@ def camera_for(
 
 
 def connected_session(access_body: str = "ok,G7-3D8027,remote,encrypted") -> FakeSession:
+    """Return a fake session containing the normal successful connect handshake."""
     return FakeSession(
         responses=[
             make_response(access_body),
@@ -144,6 +161,11 @@ def connected_session(access_body: str = "ok,G7-3D8027,remote,encrypted") -> Fak
 
 
 def wait_until(predicate: Callable[[], bool], timeout: float = 1.0) -> bool:
+    """Poll a test condition until it becomes true or the timeout expires.
+
+    Short polling avoids fixed long sleeps in concurrency and keepalive tests,
+    making them faster while still allowing background threads to run.
+    """
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if predicate():
@@ -153,9 +175,9 @@ def wait_until(predicate: Callable[[], bool], timeout: float = 1.0) -> bool:
 
 
 class LumixCameraTests(unittest.TestCase):
-    """Public control-path behavior of LumixCamera."""
+    """Regression tests for the public control behavior of ``LumixCamera``."""
 
-    # Connection and state
+    # Connection lifecycle and state validation
     def test_connect_uses_verified_g7_sequence_and_parses_xml_state(self) -> None:
         session = connected_session()
         camera = camera_for(session)
@@ -256,7 +278,7 @@ class LumixCameraTests(unittest.TestCase):
         self.assertEqual(session.calls[-1], {"mode": "getstate"})
         self.assertIsNone(camera.last_heartbeat_at)
 
-    # Read-only camera information
+    # Read-only protocol information and typed setting models
     def test_generic_and_typed_setting_readers(self) -> None:
         setting_bodies = [
             '<camrply><result>ok</result><settingvalue afmode="1area" /></camrply>',
@@ -358,7 +380,7 @@ class LumixCameraTests(unittest.TestCase):
         self.assertEqual((lens.maximum_zoom, lens.minimum_zoom), (100, 1))
         self.assertEqual(session.calls[-1], {"mode": "getinfo", "type": "lens"})
 
-    # Focus command
+    # Autofocus command semantics
     def test_one_shot_autofocus_uses_verified_command_once(self) -> None:
         session = connected_session()
         session.fallback = None
@@ -396,7 +418,7 @@ class LumixCameraTests(unittest.TestCase):
         self.assertEqual(camera.last_error.operation, "trigger_one_shot_autofocus")
         self.assertEqual(camera.last_error.attempt, 1)
 
-    # ISO
+    # ISO validation, canonicalization, and write semantics
     def test_set_iso_sends_declared_setting_once(self) -> None:
         session = connected_session()
         session.fallback = None
@@ -523,7 +545,7 @@ class LumixCameraTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     camera.set_iso(value)
 
-    # Shutter speed
+    # Shutter-speed protocol mapping and verified camera limits
     def test_set_shutter_speed_sends_declared_raw_once(self) -> None:
         session = connected_session()
         session.fallback = None
@@ -627,7 +649,7 @@ class LumixCameraTests(unittest.TestCase):
         self.assertEqual(camera.last_error.operation, "set_shutter_speed")
         self.assertEqual(camera.last_error.attempt, 1)
 
-    # Aperture
+    # Aperture protocol forms and write validation
     def test_set_aperture_sends_declared_key_once(self) -> None:
         session = connected_session()
         session.fallback = None
@@ -689,7 +711,7 @@ class LumixCameraTests(unittest.TestCase):
         self.assertEqual(camera.last_error.operation, "set_aperture")
         self.assertEqual(camera.last_error.attempt, 1)
 
-    # Picture quality
+    # Picture-quality values confirmed on the tested G7
     def test_set_picture_quality_sends_declared_value_once(self) -> None:
         session = connected_session()
         session.fallback = None
@@ -754,7 +776,7 @@ class LumixCameraTests(unittest.TestCase):
         self.assertEqual(camera.last_error.operation, "set_picture_quality")
         self.assertEqual(camera.last_error.attempt, 1)
 
-    # White balance
+    # White-balance presets and Kelvin two-step protocol
     def test_set_white_balance_sends_declared_preset_once(self) -> None:
         session = connected_session()
         session.fallback = None
@@ -893,7 +915,7 @@ class LumixCameraTests(unittest.TestCase):
         self.assertEqual(camera.last_error.operation, "set_white_balance_temperature")
         self.assertEqual(camera.last_error.attempt, 1)
 
-    # Capture
+    # Capture is non-idempotent: uncertain outcomes must never be retried
     def test_capture_sends_exact_cgi_and_reports_ok(self) -> None:
         session = connected_session()
         session.fallback = None
@@ -1089,7 +1111,7 @@ class LumixCameraTests(unittest.TestCase):
         self.assertEqual(nominal.f_number, 5.6)
         self.assertEqual(fallback.f_number, 4.1)
 
-    # AF-area placement
+    # AF-area placement through the Panasonic touch-trace gesture
     def test_set_focus_position_sends_trace_gesture_and_parses_confirmed_position(
         self,
     ) -> None:
@@ -1220,7 +1242,7 @@ class LumixCameraTests(unittest.TestCase):
         self.assertEqual(camera.last_error.operation, "set_focus_position_continue")
         self.assertEqual(camera.last_error.attempt, 1)
 
-    # Retry, keepalive, errors, and lifecycle
+    # Read retry policy, keepalive, error translation, and shutdown behavior
     def test_idempotent_read_retries_transient_http_failure(self) -> None:
         session = connected_session()
         session.fallback = None
@@ -1310,7 +1332,8 @@ class LumixCameraTests(unittest.TestCase):
         self.assertLess(elapsed, 0.5)
         self.assertEqual(camera.connection_state, ConnectionState.DISCONNECTED)
         self.assertFalse(camera.keepalive_active)
-        # close() is idempotent for both owned sessions.
+        # Closing twice must remain safe; both internally owned clients may
+        # close the shared fake session independently.
         self.assertEqual(session.close_count, 2)
 
     def test_context_manager_connects_and_closes(self) -> None:

@@ -1,5 +1,22 @@
+"""
+Lumix G7 Vision — Camera setting value conversions
+
+Centralizes protocol-specific representations used for Lumix camera settings.
+In particular, Panasonic encodes shutter speeds as signed fractions with a
+fixed denominator of 256, while users normally work with familiar values such
+as ``1/125 s`` or ``2 s``. Keeping these conversions in one module prevents
+protocol details from leaking into the rest of the package.
+
+Author: Roberto Moscetti
+Version: 0.2.0
+"""
+
 from __future__ import annotations
 
+# Panasonic represents shutter speeds with protocol values such as
+# ``1792/256`` rather than the familiar photographic notation. This mapping is
+# the authoritative translation from the camera representation to the value
+# shown to users.
 SHUTTER_DISPLAY_BY_RAW = {
     "3584/256": "16000",
     "3499/256": "13000",
@@ -64,10 +81,15 @@ SHUTTER_DISPLAY_BY_RAW = {
     "16384/256": "B",
 }
 
+# The reverse mapping is derived from the table above so both directions stay
+# synchronized automatically.
 SHUTTER_RAW_BY_DISPLAY = {
     display: raw for raw, display in SHUTTER_DISPLAY_BY_RAW.items()
 }
 
+# Long exposures are written using signed values, but the G7 may return the
+# same 16-bit pattern as an unsigned integer. This private lookup converts those
+# readbacks back to the signed representation used by the public table.
 _SHUTTER_UNSIGNED_BY_SIGNED = {
     str(int(numerator) + 65536) + "/256": raw
     for raw in SHUTTER_DISPLAY_BY_RAW
@@ -76,12 +98,12 @@ _SHUTTER_UNSIGNED_BY_SIGNED = {
 
 
 def normalize_shutter_raw(raw: str | None) -> str | None:
-    """Map an unsigned 16-bit shutter readback to its signed form.
+    """Normalize a shutter value read back from the camera.
 
-    The G7 reports long exposures written via CGI (signed keys such as
-    ``-256/256``) back in unsigned 16-bit form (``65280/256``). Both are
-    the same bits; this normalizes readbacks to the signed form used by
-    the public mapping.
+    Long exposures written through the CGI interface use signed values such as
+    ``-256/256``. The G7 can return the same 16-bit value as ``65280/256``.
+    Both strings represent the same underlying bits, so this function converts
+    the unsigned form back to the canonical signed form used by this package.
     """
     if raw is None or raw in SHUTTER_DISPLAY_BY_RAW:
         return raw
@@ -89,6 +111,12 @@ def normalize_shutter_raw(raw: str | None) -> str | None:
 
 
 def parse_fraction_256(value: str | None) -> int | None:
+    """Extract the numerator from a Panasonic ``numerator/256`` value.
+
+    ``None`` is returned when the input does not follow the expected protocol
+    representation, allowing callers to distinguish invalid values without
+    raising an exception.
+    """
     if value is None:
         return None
     numerator, separator, denominator = value.partition("/")
@@ -101,6 +129,12 @@ def parse_fraction_256(value: str | None) -> int | None:
 
 
 def shutter_seconds(display: str | None) -> float | None:
+    """Convert a displayed shutter value to exposure time in seconds.
+
+    Reciprocal values such as ``"125"`` represent 1/125 s, while values ending
+    in ``"s"`` represent whole or fractional seconds directly. Bulb mode
+    (``"B"``) has no fixed exposure duration and therefore returns ``None``.
+    """
     if display is None or display == "B":
         return None
     if display.endswith("s"):

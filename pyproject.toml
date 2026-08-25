@@ -1,12 +1,21 @@
 [project]
-name = "lumix-g7-control"
-version = "0.1.0"
-description = "Experimental Python library for Panasonic Lumix DMC-G7 Wi-Fi control"
+name = "lumix-g7-vision"
+version = "0.2.0"
+description = "Python toolkit for Panasonic Lumix DMC-G7 Wi-Fi control, structured acquisition, and RAW analysis"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"
 dependencies = [
     "requests>=2.32,<3",
+]
+
+[project.optional-dependencies]
+analysis = [
+    "rawpy>=0.27,<0.28",
+    "numpy>=1.26,<3",
+]
+operator = [
+    "pillow>=10.1,<12",
 ]
 
 [build-system]
@@ -24,7 +33,8 @@ include = [
     "src/lumix_g7",
     "README.md",
     "docs",
-    "examples",
+    "images",
+    "tools",
     "tests",
     "LICENSE",
 ]

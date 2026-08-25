@@ -1,9 +1,17 @@
-"""Tests for the media path.
+"""
+Lumix G7 Vision — Camera media tests
 
-Covers ContentDirectory parsing, playmode/media-session lifecycle, discovery,
-downloads, and the safety logic in the examples. HTTP is fully mocked; no
-camera is contacted. Basic ``cam.cgi`` control stays in
-``test_lumix_control.py``.
+Exercises the media-access path without contacting real hardware. The tests
+cover UPnP ContentDirectory parsing, pagination, playmode transitions, media
+discovery, streamed downloads, session lifecycle, and recovery-oriented safety
+rules using fully simulated HTTP responses.
+
+Control-only behavior remains covered by ``test_camera_control.py``. This file
+focuses on the separate media client and on workflows that depend on camera
+media identity rather than on filename or listing-order assumptions.
+
+Author: Roberto Moscetti
+Version: 0.2.0
 """
 
 from __future__ import annotations
@@ -41,7 +49,7 @@ from lumix_g7 import (
     SettingValue,
     ShutterSpeedSetting,
 )
-from lumix_g7._content import _MediaHttpClient
+from lumix_g7._media_client import _MediaHttpClient
 
 OK_XML = '<?xml version="1.0"?><camrply><result>ok</result></camrply>'
 STATE_XML = (
@@ -54,6 +62,7 @@ SOAP_URL = "http://camera:60606/Server0/CDS_control"
 
 
 def make_response(body: str, *, status: int = 200) -> requests.Response:
+    """Build a minimal non-streaming HTTP response for CGI and SOAP tests."""
     response = requests.Response()
     response.status_code = status
     response.url = CAM_CGI
@@ -65,6 +74,7 @@ def make_response(body: str, *, status: int = 200) -> requests.Response:
 def make_stream_response(
     body: bytes, *, status: int = 200, headers: dict[str, str] | None = None
 ) -> requests.Response:
+    """Build a streaming response that behaves like a camera media download."""
     response = requests.Response()
     response.status_code = status
     response.url = "http://camera:50001/"
@@ -154,7 +164,12 @@ def fault_response(error_code: str = "701") -> requests.Response:
 
 
 class MediaFakeSession:
-    """Fake requests.Session for CGI, SOAP Browse, and streamed downloads."""
+    """Thread-safe ``requests.Session`` stand-in for the complete media path.
+
+    The same fake can represent CGI calls, SOAP ContentDirectory requests, and
+    streamed resource downloads. Calls are recorded in a common structure so
+    tests can assert both protocol contents and ordering.
+    """
 
     def __init__(
         self,
@@ -167,6 +182,7 @@ class MediaFakeSession:
         self.calls: list[
             tuple[str, str, dict[str, str], str | None, bool, bool]
         ] = []
+        self.sent_prepared: list[object] = []
         self._lock = threading.Lock()
         self.closed = False
         self.close_count = 0
@@ -216,6 +232,26 @@ class MediaFakeSession:
             raise AssertionError(f"No fake response for POST {url}")
         return outcome
 
+    def send(
+        self,
+        prepared: object,
+        *,
+        timeout: float,
+        stream: bool = False,
+    ) -> requests.Response:
+        del timeout
+        with self._lock:
+            self.sent_prepared.append(prepared)
+            self.calls.append(
+                ("POST", prepared.url, {}, prepared.body, stream, True)
+            )
+            outcome = self._next()
+        if isinstance(outcome, BaseException):
+            raise outcome
+        if outcome is None:
+            raise AssertionError(f"No fake response for POST {prepared.url}")
+        return outcome
+
     def close(self) -> None:
         self.closed = True
         self.close_count += 1
@@ -251,7 +287,11 @@ def camera_for(
 
 
 class SessionFactory:
-    """Return fake sessions once, in creation order."""
+    """Provide fresh fake sessions in the order clients request them.
+
+    Recording created sessions makes it possible to verify that reconnecting a
+    camera replaces stale control and media sessions instead of reusing them.
+    """
 
     def __init__(self, sessions: list[MediaFakeSession]) -> None:
         self._sessions = list(sessions)
@@ -298,6 +338,7 @@ def soap_calls(
 
 
 def wait_until(predicate, timeout: float = 1.0) -> bool:
+    """Poll a background-condition efficiently until success or timeout."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if predicate():
@@ -307,7 +348,7 @@ def wait_until(predicate, timeout: float = 1.0) -> bool:
 
 
 class ContentParsingTests(unittest.TestCase):
-    """Parse ContentDirectory items, resources, faults, and malformed replies."""
+    """Validate conversion of ContentDirectory XML into stable media models."""
 
     def test_browse_parses_items_containers_and_multiple_res(self) -> None:
         items_xml = (
@@ -478,7 +519,11 @@ class ContentParsingTests(unittest.TestCase):
 
 
 class PaginationTests(unittest.TestCase):
-    """Enumerate full listings without assuming order or a single page."""
+    """Verify complete media enumeration across imperfect paginated listings.
+
+    Pagination must terminate safely even when the camera omits counters or
+    repeats a page, and must never depend on media ordering.
+    """
 
     def test_list_media_paginates_until_last_partial_page(self) -> None:
         first_page = "".join(
@@ -617,7 +662,11 @@ class PaginationTests(unittest.TestCase):
 
 
 class MediaModeTests(unittest.TestCase):
-    """Enter playmode for media access and restore recmode on exit."""
+    """Verify the temporary playmode boundary required for media access.
+
+    Media operations must suspend keepalive traffic while playmode is active and
+    attempt to restore recording mode on every exit path, including failures.
+    """
 
     def test_media_mode_enters_playmode_and_restores_recmode(self) -> None:
         session = connected_session(
@@ -772,6 +821,7 @@ class MediaModeTests(unittest.TestCase):
 
 
 def single_browse_response() -> requests.Response:
+    """Return one small successful ContentDirectory page for lifecycle tests."""
     return browse_response(
         item_xml(
             "1000001",
@@ -785,7 +835,7 @@ def single_browse_response() -> requests.Response:
 
 
 class LifecycleTests(unittest.TestCase):
-    """Open, close, reconnect, and isolate CGI and media HTTP sessions."""
+    """Verify ownership and replacement of separate control and media sessions."""
 
     def test_reconnect_same_camera_uses_new_media_session(self) -> None:
         browse = single_browse_response()
@@ -922,7 +972,11 @@ class LifecycleTests(unittest.TestCase):
 
 
 class RestoreSemanticsTests(unittest.TestCase):
-    """Define error precedence when media_mode() restoration also fails."""
+    """Verify error precedence when restoring recording mode also fails.
+
+    A cleanup failure should propagate only when the protected body succeeded;
+    otherwise the original body error remains the primary failure.
+    """
 
     def test_restore_error_propagates_when_body_succeeded(self) -> None:
         session = connected_session(
@@ -1003,7 +1057,12 @@ def new_item_xml(item_id: int, cls: str = "imageItem", ext: str = "JPG") -> str:
 
 
 class DiscoveryTests(unittest.TestCase):
-    """Find new media by item_id difference from an explicit baseline."""
+    """Verify media discovery from explicit camera item-identity differences.
+
+    New media are identified by ``item_id`` relative to a captured baseline,
+    never by filenames, numeric gaps, listing order, or ``UpdateID`` heuristics.
+    Discovery itself performs no physical capture.
+    """
 
     def make_session(self, *extra: requests.Response) -> MediaFakeSession:
         return connected_session([make_response(OK_XML), *extra])
@@ -1251,7 +1310,12 @@ class DiscoveryTests(unittest.TestCase):
 
 
 class DownloadTests(unittest.TestCase):
-    """Stream listed resource URIs and clean up failed downloads."""
+    """Verify safe streaming of camera-provided resource URIs.
+
+    The tests cover host validation, redirect rejection, partial-file cleanup,
+    exact URI use, HTTP status preservation, and synchronization between an
+    in-flight download and client shutdown.
+    """
 
     def test_download_streams_uri_from_metadata_without_content_length(self) -> None:
         body = b"\xff\xd8\xff\xdb" + b"\x00" * 3801 + b"\xff\xd9" + b"\x00\x09"
@@ -1337,9 +1401,11 @@ class DownloadTests(unittest.TestCase):
                     "http://camera:50001/DO1.JPG", destination
                 )
 
-            # Redirects fail and preserve the actual HTTP status.
+            # Redirects are rejected rather than followed to another host, while
+            # preserving the camera's actual HTTP response status for diagnosis.
             self.assertEqual(raised.exception.http_status, 302)
-            # The request must disable redirects.
+            # The safety guarantee is enforced at request time, not only after
+            # inspecting a redirected response.
             self.assertEqual(session.calls[0][-1], False)
             self.assertFalse(destination.exists())
             self.assertFalse(Path(f".{destination.name}.lumix.part").exists())
@@ -1347,7 +1413,8 @@ class DownloadTests(unittest.TestCase):
             destination.unlink(missing_ok=True)
 
     def test_download_reports_real_status_for_non_200_2xx(self) -> None:
-        # Synthetic HTTP check: any 2xx succeeds and its status is preserved.
+        # The client accepts the HTTP success class rather than assuming that
+        # every valid camera transfer must return exactly status 200.
         body = b"accepted-partial"
         session = connected_session(
             [make_stream_response(body, status=206)]
@@ -1500,7 +1567,8 @@ class DownloadTests(unittest.TestCase):
             def stream(self, chunk_size: int, decode_content: bool = True):
                 del chunk_size, decode_content
                 yield b"first-half-"
-                # Keep the download in flight while close() starts.
+                # Hold the stream deliberately so the test can observe whether
+                # ``close()`` waits for the media-client lock.
                 started.set()
                 if not release.wait(timeout=2.0):
                     raise AssertionError("test did not release the download")
@@ -1544,7 +1612,8 @@ class DownloadTests(unittest.TestCase):
             closer.start()
             self.assertTrue(about_to_close.wait(timeout=2.0))
 
-            # close() must wait for the in-flight download.
+            # Closing the client must not invalidate a session that an active
+            # download is still using.
             self.assertFalse(session.closed)
 
             release.set()
@@ -1558,7 +1627,8 @@ class DownloadTests(unittest.TestCase):
             self.assertIsInstance(result, MediaDownloadResult)
             self.assertEqual(result.bytes_transferred, 23)
             self.assertEqual(result.http_status, 200)
-            # close() completes after the download releases the lock.
+            # Once the transfer releases the shared lock, shutdown can safely
+            # close the underlying HTTP session.
             self.assertTrue(session.closed)
         finally:
             release.set()
@@ -1581,7 +1651,7 @@ class _ExampleMenu:
 
 
 class ExampleLogicTests(unittest.TestCase):
-    """Tests for capture_photo.py safety and restore rules."""
+    """Regression tests for the example workflow's setting-restoration rules."""
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -1687,10 +1757,12 @@ class ExampleLogicTests(unittest.TestCase):
         camera = self.FakeDemoCamera(self.build_values())
         snap = self.example.snapshot_settings(camera)
         self.assertEqual(snap["wb_kelvin"], 5500)
-        # Kelvin is read once, before any modification.
+        # Kelvin must be captured before changing white balance; reading it
+        # afterward would record the modified state instead of the original one.
         self.assertEqual(len(self.calls_for(camera, "get_current_menu")), 1)
 
-        # Restore must reuse the saved Kelvin.
+        # Restoration must use the saved value and must not query potentially
+        # changed camera state again.
         self.example.restore_settings(camera, snap)
         self.assertEqual(
             self.calls_for(camera, "set_white_balance_temperature"), [(5500,)]
@@ -1746,7 +1818,8 @@ class ExampleLogicTests(unittest.TestCase):
         self.assertEqual(self.calls_for(camera, "set_iso"), [])
 
     def test_iso_numeric_but_not_in_table_is_skipped(self) -> None:
-        # Readable does not imply settable: ISO 125 must be left alone.
+        # A value reported by the camera is not necessarily one that this
+        # library has verified as safely writable.
         camera = self.FakeDemoCamera(self.build_values(iso_raw="125", iso=125))
         snap = self.example.snapshot_settings(camera)
         self.assertFalse(self.example.iso_is_restorable(snap["iso"]))
@@ -1771,7 +1844,8 @@ class ExampleLogicTests(unittest.TestCase):
         self.assertEqual(self.calls_for(camera, "set_shutter_speed"), [])
 
     def test_shutter_unsupported_is_not_modified(self) -> None:
-        # 1/16000 is reportable but deliberately not settable.
+        # Some shutter values are observable in camera state but deliberately
+        # excluded from the verified write set.
         camera = self.FakeDemoCamera(
             self.build_values(shutter_raw="3584/256", shutter_display="16000")
         )
@@ -1785,7 +1859,8 @@ class ExampleLogicTests(unittest.TestCase):
         self.assertEqual(self.calls_for(camera, "set_shutter_speed"), [])
 
     def test_aperture_raw_not_in_table_is_not_modified(self) -> None:
-        # A parseable raw aperture may still be unsupported by the setter.
+        # Syntactic validity does not imply that an aperture belongs to the
+        # camera values verified as safely writable.
         camera = self.FakeDemoCamera(
             self.build_values(aperture_raw="1250/256")
         )
@@ -1889,7 +1964,11 @@ class ExampleLogicTests(unittest.TestCase):
 
 
 class FoodTimeseriesTests(unittest.TestCase):
-    """Tests for food_timeseries.py schedule, preflight, RAW and readback rules."""
+    """Regression tests for time-series scheduling and acquisition preflight.
+
+    These tests protect absolute-cadence planning, exact RAW-resource selection,
+    missed-slot behavior, setting restorability, and post-write readback checks.
+    """
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -1908,9 +1987,10 @@ class FoodTimeseriesTests(unittest.TestCase):
     def test_two_hours_at_two_minutes_yields_sixty_frames(self) -> None:
         deadlines = self.example.frame_deadlines(2 * 60 * 60, 120.0)
         self.assertEqual(len(deadlines), 60)
-        self.assertEqual(deadlines[0], 0.0)  # first frame immediately at t=0
+        self.assertEqual(deadlines[0], 0.0)  # The first planned frame is immediate.
         self.assertEqual(deadlines[-1], 59 * 120.0)
-        # constant absolute cadence, no cumulative drift by construction
+        # Deadlines are derived from one absolute origin, so execution delay in
+        # one slot cannot accumulate into the timing of later slots.
         self.assertEqual(
             [round(b - a, 6) for a, b in zip(deadlines, deadlines[1:])],
             [120.0] * 59,
@@ -1980,11 +2060,12 @@ class FoodTimeseriesTests(unittest.TestCase):
             self.calls.append(("set_picture_quality", value))
 
     def test_preflight_failure_writes_and_restores_nothing(self) -> None:
-        """Preflight detects a non-restorable setting without issuing setup writes."""
+        """A failed restorability preflight must stop before any camera write."""
         camera = self._RecordingCamera()
         snap = self._snapshot(aperture_raw="1250/256")
         self.assertEqual(self.example.non_restorable_settings(snap), ["aperture"])
-        # main() uses this non-empty list as its gate before entering try/finally.
+        # The workflow uses this result as a preflight gate, before setup or
+        # restoration logic has any reason to modify the camera.
         self.assertEqual(camera.calls, [])
 
     def test_all_restorable_settings_pass_preflight_and_are_applied_once(self) -> None:

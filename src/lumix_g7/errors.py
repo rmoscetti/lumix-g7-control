@@ -1,14 +1,36 @@
+"""
+Lumix G7 Vision — Package-specific exceptions
+
+Defines the exception hierarchy used throughout ``lumix_g7``. These classes
+translate network, protocol, camera-state, and media-discovery failures into
+domain-specific errors so callers can distinguish what went wrong without
+depending on implementation details from ``requests`` or XML parsing.
+
+Author: Roberto Moscetti
+Version: 0.2.0
+"""
+
 from __future__ import annotations
 
 from datetime import datetime
 
 
 class LumixError(RuntimeError):
-    """Base class for all library errors."""
+    """Base class for all errors intentionally exposed by the package.
+
+    Catching ``LumixError`` handles any library-defined failure, while catching
+    a more specific subclass allows callers to react differently to connection,
+    protocol, camera, or recovery-related problems.
+    """
 
 
 class LumixConnectionError(LumixError):
-    """The HTTP request could not be completed successfully."""
+    """Represent a failure while communicating with the camera over HTTP.
+
+    Besides the human-readable message, the exception keeps diagnostic context
+    such as the operation name, URL, elapsed time, HTTP status, raw response,
+    and original exception when available.
+    """
 
     def __init__(
         self,
@@ -31,21 +53,30 @@ class LumixConnectionError(LumixError):
 
 
 class LumixTimeoutError(LumixConnectionError):
-    """The camera did not answer within the configured HTTP timeout."""
+    """The camera did not answer within the configured HTTP timeout.
+
+    This describes a network/request timeout and is distinct from
+    ``LumixDiscoveryTimeoutError``, where the camera is responding but a newly
+    captured media item has not appeared within the discovery deadline.
+    """
 
 
 class LumixCaptureUncertainError(LumixConnectionError):
-    """Raised when capture() was sent but its physical outcome cannot be
-    confirmed from the response.
+    """Report a capture whose physical outcome cannot be confirmed.
 
-    Because capture is not idempotent, the caller must not blindly
-    resend the command. This includes lost responses and responses that
-    cannot be parsed well enough to confirm the Panasonic result.
+    The command may already have produced a photograph even though its reply was
+    lost or could not be parsed. Because capture is not idempotent, callers must
+    not blindly resend it: recovery should determine what happened without
+    risking a duplicate physical image.
     """
 
 
 class LumixProtocolError(LumixError):
-    """The camera returned an invalid or unexpected protocol response."""
+    """The camera returned data that does not satisfy the expected protocol.
+
+    Typical examples include malformed XML, missing required fields, or a
+    response shape that cannot be interpreted safely.
+    """
 
     def __init__(
         self,
@@ -62,7 +93,11 @@ class LumixProtocolError(LumixError):
 
 
 class LumixCameraError(LumixError):
-    """The CGI service returned a Panasonic error result."""
+    """The camera replied successfully at the transport level but rejected the operation.
+
+    This distinction matters because an HTTP exchange can succeed while the
+    Panasonic CGI response itself reports an ``err_*`` result.
+    """
 
     def __init__(
         self,
@@ -80,11 +115,16 @@ class LumixCameraError(LumixError):
 
 
 class LumixNotConnectedError(LumixError):
-    """An operation requires a successfully initialized session."""
+    """An operation was requested before a usable camera session was established."""
 
 
 class LumixConnectionLostError(LumixError):
-    """The keepalive exhausted its retry policy and the session was lost."""
+    """A previously established session was declared lost after keepalive failure.
+
+    This is different from ``LumixNotConnectedError``: the camera had been
+    connected successfully, but the background keepalive could no longer
+    confirm that the session remained usable.
+    """
 
     def __init__(
         self,
@@ -101,10 +141,10 @@ class LumixConnectionLostError(LumixError):
 class LumixDiscoveryTimeoutError(LumixError):
     """No new media item appeared within the discovery deadline.
 
-    The ContentDirectory was polled until ``discovery_timeout`` elapsed
-    without the item identity set growing beyond the baseline. This is a
-    polling deadline, not an HTTP timeout: the camera answered, but no
-    new resource was found in time.
+    Media discovery compares the ContentDirectory against a baseline of known
+    item identities. This exception means the camera continued to answer, but
+    no new item appeared before the polling deadline. It therefore describes a
+    discovery failure rather than a network timeout.
     """
 
     def __init__(
