@@ -16,7 +16,7 @@ In scientific imaging, image acquisition is the first step of the measurement pr
 
 This project provides a reproducible workflow to fix the photographic setup, optimize exposure based on real RAW data, capture time-series images on an absolute timeline, and analyze the results.
 
-*(Note: Tested on a **Panasonic Lumix DMC-G7 running firmware D2.80**. This project is not affiliated with Panasonic).*
+*(Note. Tested on a **Panasonic Lumix DMC-G7 running firmware D2.80**. This project is not affiliated with Panasonic).*
 
 ## 1. Why this project exists
 
@@ -84,10 +84,10 @@ Post-acquisition tools to validate the dataset, build the final `analysis.csv` f
 
 The project separates metadata logically:
 
-- **`setup.json`**: Physical setup (focal length, WB, ROI).
-- **`manifest.json`**: The overall experiment plan (setup + exposure settings + timeline).
-- **Sidecar `.json` files**: Every RAW gets a matching JSON containing its specific provenance, including timestamps, requested acquisition settings, focal length, ROI, and series identity where applicable.
-- **CSV files**: Metrics generated during the optimize phase (`optimize/analysis.csv`) and the final results after the experiment (`experiment/analysis.csv`).
+- **`setup.json`** contains the physical setup (focal length, WB, ROI).
+- **`manifest.json`** contains the overall experiment plan (setup + exposure settings + timeline).
+- **Sidecar `.json` files** accompany every RAW and contain its specific provenance, including timestamps, requested acquisition settings, focal length, ROI, and series identity where applicable.
+- **CSV files** store metrics generated during the optimize phase (`optimize/analysis.csv`) and the final results after the experiment (`experiment/analysis.csv`).
 
 ## 5. Installation
 
@@ -99,15 +99,15 @@ To install the full environment from the source tree:
 uv sync --locked --all-extras
 ```
 
-*Note: In v0.2.0, the four operational scripts live in the `tools/` folder. Installing the wheel gives you the core `lumix_g7` Python library.*
+*Note. In v0.2.0, the four operational scripts live in the `tools/` folder. Installing the wheel gives you the core `lumix_g7` Python library.*
 
 ## 6. Hardware preparation
 
-- Tested on: Panasonic Lumix DMC-G7 (Firmware D2.80)
-- Mode: Wi-Fi remote control (Default IP: `192.168.54.1`)
-- Dial: Physical exposure dial set to Manual (M)
+- Tested on the Panasonic Lumix DMC-G7 (firmware D2.80)
+- Wi-Fi remote-control mode (default IP: `192.168.54.1`)
+- Physical exposure dial set to Manual (M)
 
-*Tip: The G7 Wi-Fi connection is time-sensitive. Prepare your terminal command first, activate the camera's Wi-Fi, connect your PC, and run the command immediately.*
+*Tip. The G7 Wi-Fi connection is time-sensitive. Prepare your terminal command first, activate the camera's Wi-Fi, connect your PC, and run the command immediately.*
 
 ## 7. Quick start
 
@@ -176,7 +176,7 @@ The project includes more than **1,100 automated tests**, including tests that u
 
 ## 13. Documentation
 
-- [User Guide](docs/USER_GUIDE.md): Step-by-step instructions, file flows, and Panasonic G7 reference tables.
+- [User Guide](docs/USER_GUIDE.md) provides step-by-step instructions, file flows, and Panasonic G7 reference tables.
 - A detailed Expert Guide is planned separately from the operator workflow.
 
 ## 14. History (v0.1.0 to v0.2.0)
