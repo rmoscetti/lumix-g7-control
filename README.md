@@ -8,7 +8,7 @@
   </picture>
 </p>
 
-<p align="center"><strong>CONTROL - ACQUIRE - ANALYZE</strong></p>
+
 
 Lumix G7 Vision is a Python toolkit for using a Panasonic Lumix DMC-G7 in controlled computer vision experiments.
 
@@ -55,12 +55,12 @@ SETUP  ->  OPTIMIZE  ->  ACQUIRE  ->  OFFLINE
 
 Each stage has one operational tool:
 
-| Stage | Tool | Purpose |
-| --- | --- | --- |
-| Setup | `tools/lumix_setup.py` | Define the fixed photographic geometry, white balance, focal length, and ROI. |
+| Stage    | Tool                      | Purpose                                                                                                     |
+| -------- | ------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| Setup    | `tools/lumix_setup.py`    | Define the fixed photographic geometry, white balance, focal length, and ROI.                               |
 | Optimize | `tools/lumix_optimize.py` | Keep ISO and aperture under operator control and search for a suitable shutter speed using real RAW images. |
-| Acquire | `tools/lumix_acquire.py` | Capture a reference and a time series on a fixed timeline. |
-| Offline | `tools/lumix_offline.py` | Validate, analyze, rebuild manifest indexes, or recover incomplete file transfers. |
+| Acquire  | `tools/lumix_acquire.py`  | Capture a reference and a time series on a fixed timeline.                                                  |
+| Offline  | `tools/lumix_offline.py`  | Validate, analyze, rebuild manifest indexes, or recover incomplete file transfers.                          |
 
 These tools are connected. The output of one stage becomes part of the input to the next:
 
@@ -199,12 +199,12 @@ This distinction is important when images will later be interpreted as observati
 
 It provides four commands:
 
-| Command | What it does |
-| --- | --- |
-| `validate` | Checks whether manifest, RAW files, sidecars, and series state are internally consistent. |
-| `analyze` | Creates or replaces `experiment/analysis.csv` from the completed series frames. |
-| `rebuild-manifest` | Rebuilds the redundant reference and inventory indexes of an existing manifest from valid files. |
-| `recover` | Resolves an incomplete acquisition or download when recoverable provenance is present. This command can reconnect to the camera if the RAW still needs to be downloaded. |
+| Command            | What it does                                                                                                                                                             |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `validate`         | Checks whether manifest, RAW files, sidecars, and series state are internally consistent.                                                                                |
+| `analyze`          | Creates or replaces `experiment/analysis.csv` from the completed series frames.                                                                                          |
+| `rebuild-manifest` | Rebuilds the redundant reference and inventory indexes of an existing manifest from valid files.                                                                         |
+| `recover`          | Resolves an incomplete acquisition or download when recoverable provenance is present. This command can reconnect to the camera if the RAW still needs to be downloaded. |
 
 The name `offline` refers to post-acquisition work, but `recover` is the exception: it may require the camera because recovery can involve completing a download. It never repeats a physical capture.
 
@@ -604,15 +604,15 @@ The following features are not part of version 0.2.0. They describe possible ext
 
 These ideas do not all require the same amount of development. A reasonable order of feasibility is shown below. The ranking refers to implementation effort and the amount of new scientific validation required, not to scientific importance.
 
-| Feasibility order | Future feature | Expected difficulty | Why |
-|---|---|---|---|
-| 1 | Detailed User Guide | Very low | The operational workflow is now stable enough to document step by step, including every tool, parameter, file, output, and recovery path. |
-| 2 | Detailed Expert Guide | Low | The package architecture, public API, protocol behavior, provenance rules, recovery model, RAW analysis, tests, and design decisions are already defined and can be documented systematically. |
-| 3 | ROI cropping | Low | The ROI is already defined, normalized, stored, and transferred correctly between JPEG and RAW geometries. |
-| 4 | Object bounding-box detection | Low to moderate | Controlled lighting, fixed geometry, and a known ROI make object localization much easier than in unconstrained images. Simple computer vision methods can be tested before introducing trained models. |
-| 5 | Experiment-wide color calibration | Moderate | The workflow already includes a reference capture, but a correction model must be derived, validated, stored, and applied consistently without altering the original RAW files. |
-| 6 | Semantic segmentation | Moderate to high | Pixel-level segmentation requires a reliable method and, for CNN-based approaches, representative annotated images for training and validation. |
-| 7 | Agentic camera control | High and exploratory | The camera API already provides a deterministic foundation, but an agentic layer must also preserve capture safety, provenance, frozen timing, and explicit operator control. |
+| Feasibility order | Future feature                    | Expected difficulty  | Why                                                                                                                                                                                                     |
+| ----------------- | --------------------------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1                 | Detailed User Guide               | Very low             | The operational workflow is now stable enough to document step by step, including every tool, parameter, file, output, and recovery path.                                                               |
+| 2                 | Detailed Expert Guide             | Low                  | The package architecture, public API, protocol behavior, provenance rules, recovery model, RAW analysis, tests, and design decisions are already defined and can be documented systematically.          |
+| 3                 | ROI cropping                      | Low                  | The ROI is already defined, normalized, stored, and transferred correctly between JPEG and RAW geometries.                                                                                              |
+| 4                 | Object bounding-box detection     | Low to moderate      | Controlled lighting, fixed geometry, and a known ROI make object localization much easier than in unconstrained images. Simple computer vision methods can be tested before introducing trained models. |
+| 5                 | Experiment-wide color calibration | Moderate             | The workflow already includes a reference capture, but a correction model must be derived, validated, stored, and applied consistently without altering the original RAW files.                         |
+| 6                 | Semantic segmentation             | Moderate to high     | Pixel-level segmentation requires a reliable method and, for CNN-based approaches, representative annotated images for training and validation.                                                         |
+| 7                 | Agentic camera control            | High and exploratory | The camera API already provides a deterministic foundation, but an agentic layer must also preserve capture safety, provenance, frozen timing, and explicit operator control.                           |
 
 This order is not a strict development schedule. For example, color calibration may be implemented before object detection if it becomes scientifically necessary for a particular experiment. The table instead indicates which extensions can most naturally build on information that Lumix G7 Vision already stores today.
 
