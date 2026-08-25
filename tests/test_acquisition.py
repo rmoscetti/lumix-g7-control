@@ -37,6 +37,7 @@ try:
         _TEMP_PREFIX,
         measure_focal_length,
         select_cam_jpeg,
+        select_cam_raw,
     )
 except ImportError:
     rawpy = None
@@ -45,6 +46,7 @@ except ImportError:
     _TEMP_PREFIX = None
     measure_focal_length = None
     select_cam_jpeg = None
+    select_cam_raw = None
 
 from lumix_g7.models import (
     CameraMediaItem,
@@ -245,6 +247,30 @@ def _temp_dirs_before():
     """Snapshot focal-probe temporary directories for leak detection."""
     prefix = _TEMP_PREFIX if _TEMP_PREFIX else "lumix_focal_probe_"
     return set(glob.glob(os.path.join(tempfile.gettempdir(), prefix + "*")))
+
+
+class AcquisitionMediaSelectionTests(unittest.TestCase):
+    @unittest.skipIf(select_cam_raw is None, "tools not available")
+    def test_select_cam_raw_accepts_exact_semicolon_component(self):
+        item = _item("raw", CAM_RAW)
+
+        selected_item, selected_resource = select_cam_raw((item,), 7)
+
+        self.assertIs(selected_item, item)
+        self.assertEqual(selected_resource.protocol_info, CAM_RAW)
+
+    @unittest.skipIf(select_cam_raw is None, "tools not available")
+    def test_select_cam_raw_rejects_lookalike_only_resources(self):
+        item = _item(
+            "lookalikes",
+            "http-get:*:application/octet-stream;PANASONIC.COM_PN=CAM_RAW_PREVIEW",
+            "http-get:*:application/octet-stream;PANASONIC.COM_PN=XCAM_RAW",
+        )
+
+        with self.assertRaisesRegex(
+            RuntimeError, "FRAME 8: expected one CAM_RAW, found 0"
+        ):
+            select_cam_raw((item,), 8)
 
 
 class AcquisitionFocalLengthTests(unittest.TestCase):
