@@ -10,7 +10,7 @@ Pillow remains optional: tests that require it are skipped cleanly when the
 dependency is not installed.
 
 Author: Roberto Moscetti
-Version: 0.2.0
+Version: 0.2.1
 """
 
 import tempfile

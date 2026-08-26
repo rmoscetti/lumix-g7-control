@@ -13,7 +13,7 @@ tested conservatively so invalid inputs, symlinks, and failed finalization do
 not silently modify existing artifacts.
 
 Author: Roberto Moscetti
-Version: 0.2.0
+Version: 0.2.1
 """
 
 import json

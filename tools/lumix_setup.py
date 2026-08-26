@@ -12,7 +12,7 @@ Its purpose is to freeze framing, focus, zoom, white balance, and analysis
 geometry so subsequent tools can reuse the same documented acquisition context.
 
 Author: Roberto Moscetti
-Version: 0.2.0
+Version: 0.2.1
 """
 
 from __future__ import annotations

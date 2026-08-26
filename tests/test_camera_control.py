@@ -11,7 +11,7 @@ Media enumeration and download behavior are tested separately. This file
 focuses on operations that belong to the camera-control interface itself.
 
 Author: Roberto Moscetti
-Version: 0.2.0
+Version: 0.2.1
 """
 
 from __future__ import annotations

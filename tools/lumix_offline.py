@@ -13,7 +13,7 @@ bypasses experiment structure, follows symlinks, or chooses among ambiguous
 artifacts heuristically.
 
 Author: Roberto Moscetti
-Version: 0.2.0
+Version: 0.2.1
 """
 
 from __future__ import annotations

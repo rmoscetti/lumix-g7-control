@@ -7,7 +7,7 @@ domain-specific errors so callers can distinguish what went wrong without
 depending on implementation details from ``requests`` or XML parsing.
 
 Author: Roberto Moscetti
-Version: 0.2.0
+Version: 0.2.1
 """
 
 from __future__ import annotations

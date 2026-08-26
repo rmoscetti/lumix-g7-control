@@ -11,7 +11,7 @@ capture is never repeated automatically. Network retries are limited to the
 download stage, where retrying cannot create a second image.
 
 Author: Roberto Moscetti
-Version: 0.2.0
+Version: 0.2.1
 """
 
 from __future__ import annotations

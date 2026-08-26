@@ -12,7 +12,7 @@ and finalizes the RAW sidecar, or stops when provenance is ambiguous rather than
 guessing.
 
 Author: Roberto Moscetti
-Version: 0.2.0
+Version: 0.2.1
 """
 
 from __future__ import annotations

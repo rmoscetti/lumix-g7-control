@@ -13,7 +13,7 @@ The same primitives support both single-frame exposure analysis and temporal
 SNR over deliberate repeated acquisitions.
 
 Author: Roberto Moscetti
-Version: 0.2.0
+Version: 0.2.1
 """
 
 from __future__ import annotations

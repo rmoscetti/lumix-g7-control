@@ -11,7 +11,7 @@ covered in the setting-value module, while this file protects the public package
 surface expected by user-facing tools.
 
 Author: Roberto Moscetti
-Version: 0.2.0
+Version: 0.2.1
 """
 
 import unittest

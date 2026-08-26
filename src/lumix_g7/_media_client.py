@@ -10,7 +10,7 @@ The module deliberately hides SOAP, DIDL-Lite, HTTP streaming, and temporary
 file handling from the higher-level camera API.
 
 Author: Roberto Moscetti
-Version: 0.2.0
+Version: 0.2.1
 """
 
 from __future__ import annotations

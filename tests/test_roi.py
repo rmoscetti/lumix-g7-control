@@ -11,7 +11,7 @@ through normalized coordinates when mapping between JPEG and visible RAW
 dimensions. Real JPEG data are used only for the optional annotation smoke test.
 
 Author: Roberto Moscetti
-Version: 0.2.0
+Version: 0.2.1
 """
 
 import json

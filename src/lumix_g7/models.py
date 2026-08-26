@@ -12,7 +12,7 @@ where preserving the state that was actually received is more important than
 mutating an object in place.
 
 Author: Roberto Moscetti
-Version: 0.2.0
+Version: 0.2.1
 """
 
 from __future__ import annotations

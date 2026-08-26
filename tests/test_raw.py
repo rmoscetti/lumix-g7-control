@@ -11,7 +11,7 @@ optional smoke checks of acquisition and focal-length metadata when the analysis
 backend and sample files are available.
 
 Author: Roberto Moscetti
-Version: 0.2.0
+Version: 0.2.1
 """
 
 import importlib.metadata

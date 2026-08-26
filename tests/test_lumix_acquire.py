@@ -14,7 +14,7 @@ RAW decoding alone is commonly patched with a small fake frame so these tests
 remain independent of external RAW samples.
 
 Author: Roberto Moscetti
-Version: 0.2.0
+Version: 0.2.1
 """
 
 import os
@@ -5366,6 +5366,47 @@ class RunStartTests(unittest.TestCase):
         self.assertIn("Please answer y or n.", outputs)
         plan.assert_called_once()
         self.assertEqual(camera.calls["capture"], 2)
+
+    def test_samples_eof_aborts_exactly_without_planning_or_capture(self):
+        root = self._new_root("samples-eof")
+        destination = self._register_reference(root)
+        registered = read_manifest(root)["reference"]
+        camera = self._wb_cam()
+        asked: list[str] = []
+
+        def prompt(question: str) -> str:
+            asked.append(question)
+            raise EOFError
+
+        with mock.patch.object(
+            lumix_acquire, "validate_experiment", return_value=read_manifest(root)
+        ), mock.patch.object(lumix_acquire, "verify_camera_experiment_settings") as verify, mock.patch.object(
+            lumix_acquire, "plan_series"
+        ) as plan, mock.patch.object(lumix_acquire, "acquire_series_slot") as slot, mock.patch.object(
+            lumix_acquire, "run_series"
+        ) as series:
+            with self.assertRaises(RuntimeError) as raised:
+                run_start(
+                    camera,
+                    root=root,
+                    acquisition_minutes=1,
+                    step_minutes=1,
+                    prompt=prompt,
+                    display=lambda _: None,
+                    settle_seconds=0,
+                )
+            self.assertEqual(str(raised.exception), "series start aborted by operator")
+            self.assertIsInstance(raised.exception.__cause__, EOFError)
+        self.assertEqual(registered, f"reference/{destination.name}")
+        self.assertEqual(read_manifest(root)["reference"], registered)
+        self._assert_unplanned(root)
+        verify.assert_not_called()
+        plan.assert_not_called()
+        slot.assert_not_called()
+        series.assert_not_called()
+        self.assertEqual(camera.calls["capture"], 0)
+        self.assertEqual(list((root / "series").iterdir()), [])
+        self.assertEqual(asked, ["Are the experimental samples ready? [y/N]: "])
 
     def test_zero_delay_captures_slot0(self):
         cam = AcquireCamera()

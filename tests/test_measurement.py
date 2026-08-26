@@ -12,7 +12,7 @@ detected at runtime so unsupported tests skip cleanly rather than turning the
 measurement layer into a mandatory dependency of the core package.
 
 Author: Roberto Moscetti
-Version: 0.2.0
+Version: 0.2.1
 """
 
 import csv

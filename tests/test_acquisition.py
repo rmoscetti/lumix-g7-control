@@ -10,7 +10,7 @@ metadata use an existing sample file when available, while optional dependencies
 are detected at runtime so the suite can skip unsupported cases cleanly.
 
 Author: Roberto Moscetti
-Version: 0.2.0
+Version: 0.2.1
 """
 
 import contextlib

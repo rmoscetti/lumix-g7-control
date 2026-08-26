@@ -7,7 +7,7 @@ use deterministic synthetic frames, with one real Panasonic G7 RW2 fixture
 providing an integration smoke test for RAW decoding and ROI geometry.
 
 Author: Roberto Moscetti
-Version: 0.2.0
+Version: 0.2.1
 """
 
 import unittest

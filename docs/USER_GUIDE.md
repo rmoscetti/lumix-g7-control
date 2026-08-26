@@ -1,310 +1,104 @@
+<p align="center">
+  <img src="../images/user_guide_logo.png"
+       alt="Lumix G7 Vision User Guide"
+       width="900"></p>
+
 # Lumix G7 Vision - User Guide
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="../images/logo-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="../images/logo.png">
-    <img src="../images/logo.png"
-         alt="Lumix G7 Vision logo"
-         width="620">
-  </picture>
-</p>
+This guide explains how to conduct a complete Lumix G7 Vision experiment with the four operational tools called Setup, Optimize, Acquire, and Offline.
 
-<p align="center"><strong>CONTROL - ACQUIRE - ANALYZE</strong></p>
+It focuses on practical use. The lower-level Python API, Panasonic protocol details, internal modules, and extension points belong in the separate Expert Guide.
 
-This guide explains how to use Lumix G7 Vision as an experimental image-acquisition system with a Panasonic Lumix DMC-G7.
+For installation instructions and the general rationale of the project, see the [README](../README.md).
 
-It is written for users who may be familiar with laboratory measurements but not with camera-control software, RAW image analysis, or Python packaging. The aim is not simply to provide commands to copy. Each stage explains what the software is doing, why that step matters, what the operator must decide, and what should be checked before moving on.
+## 1. Before you start
 
-Lumix G7 Vision version 0.2.0 has been developed and hardware-tested with a Panasonic Lumix DMC-G7 running firmware D2.80. Other Panasonic models or firmware versions may behave differently.
+Before starting the software workflow, stabilize the physical experiment. After Setup is completed, camera position, framing, zoom, sample plane, focus geometry, and illumination should remain unchanged unless you deliberately repeat Setup.
 
-This project is not affiliated with Panasonic.
+* **Illumination and positioning** - keep lighting stable and use a fixed sample plane.
+* **Power supply** - time-series experiments require uninterrupted power. Use continuous power when possible, or a battery that can safely cover the planned duration.
+* **Network initialization** - prepare the terminal command first, activate the camera Wi-Fi, connect the computer to the camera network, and run the command promptly. The default host address is `192.168.54.1`.
 
-## 1. How to use this guide
+## 2. How the workflow and files fit together
 
-A complete Lumix G7 Vision experiment follows four stages:
+The four tools form one chain. Information created by one stage is read by the next, so setup and acquisition parameters do not need to be re-entered manually.
+
 
 ```text
-SETUP -> OPTIMIZE -> ACQUIRE -> OFFLINE ANALYSIS
+lumix_setup.py
+        |
+        v
+setup/
+    setup.jpg
+    setup_roi.jpg
+    setup.json
+        |
+        v
+lumix_optimize.py
+        |
+        +--> optimize/raws/
+        +--> optimize/analysis.csv
+        +--> optimize/metrics.csv
+        |
+        v
+experiment/manifest.json
+        |
+        v
+lumix_acquire.py
+        |
+        +--> reference/RAW + sidecar
+        +--> series/RAW + sidecar
+        |
+        v
+updated manifest.json
+        |
+        v
+lumix_offline.py
+        |
+        v
+experiment/analysis.csv
 ```
 
-The corresponding tools are:
 
-| Stage | Tool | What you decide | What the software does |
-| --- | --- | --- | --- |
-| Setup | `tools/lumix_setup.py` | Illumination, framing, focus, white balance target, ROI | Captures the setup JPEG and saves the fixed geometry |
-| Optimize | `tools/lumix_optimize.py` | ISO and aperture | Searches shutter speed using real RAW measurements |
-| Acquire | `tools/lumix_acquire.py` | Reference placement, samples, duration, interval | Captures a reference and a time series on a fixed schedule |
-| Offline work | `tools/lumix_offline.py` | Which experiment operation is needed | Validates, analyzes, rebuilds indexes, or recovers interrupted data |
+### 2.1 Workspace structure
 
-The most important practical rule is that these stages are not interchangeable.
+* **`setup/`** records the photographic geometry and ROI.
+* **`optimize/`** contains the RAW files and measurements used to select a suitable acquisition exposure.
+* **`experiment/`** contains the definitive experiment manifest, reference, series captures, and final time-series analysis.
 
-Do not optimize before setup is complete. Do not start a definitive time series before accepting an optimized exposure. Do not manually rename or rearrange RAW files after acquisition unless you fully understand the provenance model.
+### 2.2 Core files
 
-A photograph in this project is treated as measurement data. That means the image itself is important, but so are its settings, timing, ROI, series identity, and recovery history.
+* **`setup.json`** stores focal length, white balance in Kelvin, and ROI coordinates. It does not contain ISO, aperture, or shutter.
+* **`manifest.json`** describes the experiment as a whole. It carries forward setup information and selected acquisition settings, then stores the reference, frozen series plan, and a redundant inventory of completed series RAWs.
+* **Sidecar files (`.json`)** accompany every finalized RAW. A sidecar is the primary local provenance record for that RAW and stores information such as timestamps, focal length, ROI, requested settings, and explicit acquisition identity such as `series_index` or `measurement_id`.
 
-## 2. Before the first experiment
+## 3. Setup (`lumix_setup.py`)
 
-### 2.1 Camera preparation
+Setup establishes the optical and spatial framework for the experiment. It applies the selected white balance, uses the center-focus action, captures a setup JPEG, reads focal length, and records the ROI.
 
-The tested camera configuration is based on a Panasonic Lumix DMC-G7.
-
-Before beginning, make sure that:
-
-- the battery is sufficiently charged, or the camera has a suitable external power supply;
-- an SD card is inserted and has enough free space;
-- the camera is mounted in the final experimental position;
-- the lens and focal length are appropriate for the scene;
-- the illumination is stable;
-- the computer can connect to the camera Wi-Fi network;
-- the camera is placed in its Wi-Fi remote-control mode when the software is about to connect.
-
-The default camera address used by the tools is:
-
-```text
-192.168.54.1
-```
-
-A different address can be supplied with `--host` if needed.
-
-### 2.2 The first connection window is short
-
-The G7 accepts the initial remote-control connection during a relatively short period after Wi-Fi remote mode is activated.
-
-A reliable working sequence is therefore:
-
-1. prepare the command in the terminal first;
-2. activate Wi-Fi remote control on the camera;
-3. connect the computer to the camera Wi-Fi network;
-4. immediately run the prepared command.
-
-Once the first connection has been established, the camera may remain in its Wi-Fi connection state for a long time. This does not by itself prove that the application keepalive is working, but it makes repeated physical Wi-Fi setup unnecessary during a normal connected session.
-
-### 2.3 Focus, zoom, and camera position
-
-The setup stage establishes the geometry that later analysis assumes is fixed.
-
-Once setup has been accepted:
-
-- do not move the camera;
-- do not change zoom;
-- do not refocus;
-- do not alter framing.
-
-The tools remind the operator to keep the physical focus selector on MF after the setup focus has been established.
-
-This is not merely a photographic preference. If framing or focus changes, the same ROI may no longer describe the same physical part of the scene.
-
-### 2.4 Python environment
-
-Lumix G7 Vision requires Python 3.11 or newer.
-
-The complete source-tree workflow uses the optional analysis and operator dependencies. From the project root, prepare the environment with:
-
-```sh
-uv sync --locked --all-extras
-```
-
-This installs the dependencies used for:
-
-- camera communication;
-- RAW decoding;
-- numerical measurements;
-- JPEG inspection and ROI annotation.
-
-The distribution name is:
-
-```text
-lumix-g7-vision
-```
-
-while the Python import name is:
-
-```python
-import lumix_g7
-```
-
-In version 0.2.0 the four operational tools are source-tree scripts. They are not yet installed as terminal entry points by the wheel. This guide therefore assumes that commands are run from the project source tree.
-
-## 3. Organizing an experiment
-
-A simple working layout is:
-
-```text
-my_study/
-    setup/
-    optimize/
-    experiment/
-```
-
-These directories have deliberately different purposes.
-
-### `setup/`
-
-This records the fixed photographic geometry:
-
-- retained JPEG;
-- ROI preview;
-- focal length;
-- white balance target;
-- ROI coordinates.
-
-### `optimize/`
-
-This contains the temporary but valuable RAW files used to find a suitable exposure. These files document how the shutter decision was reached.
-
-### `experiment/`
-
-This is the definitive experiment. It contains:
-
-- the experiment manifest;
-- the reference RAW;
-- the time-series RAW files;
-- one final sidecar for each completed RAW;
-- later offline analysis output.
-
-Keeping these roles separate reduces the risk of confusing exploratory images with definitive experimental observations.
-
-## 4. Stage 1 - Establish the setup
-
-The setup stage answers three questions:
-
-1. What physical field of view will be used?
-2. What part of that field of view will be analyzed?
-3. What white balance and focal length belong to this fixed geometry?
-
-The tool is:
-
-```text
-tools/lumix_setup.py
-```
-
-### 4.1 Command
-
-A typical command is:
+**Command**
 
 ```sh
 uv run python tools/lumix_setup.py my_study/setup --host 192.168.54.1 --white-balance-kelvin 5000
 ```
 
-The command-line arguments are:
+The parameters are:
 
-```text
-workspace                  setup directory
---host                     camera address, default 192.168.54.1
---white-balance-kelvin     requested Kelvin white balance, default 5000
-```
+| Argument | Required | Default | Practical meaning |
+| --- | --- | --- | --- |
+| `workspace` | yes | none | directory where Setup files are created |
+| `--host` | no | `192.168.54.1` | camera IP address |
+| `--white-balance-kelvin` | no | `5000` | Kelvin white balance to apply and record |
 
-The white balance value must be chosen for the illumination used in the experiment. The default of 5000 K is not a universal recommendation.
+**Workflow**
 
-### 4.2 What the checklist means
+1. **Verification** - the system prompts `Is the setup ready to start? [y/N]:`. A positive response (`y` or `yes`) allows the setup capture.
+2. **ROI definition** - after inspecting `setup.jpg`, enter four integer coordinates in the order `left top right bottom`, for example `1148 862 3444 2586`.
+3. **Coordinate normalization** - the software stores both pixel and normalized coordinates. This preserves the same relative ROI when setup JPEG dimensions, for example 4592 x 3448, differ slightly from the visible RAW dimensions, for example 4608 x 3464.
 
-The tool displays:
+*Note. Repeat Setup if camera position, zoom, sample plane, focus geometry, illumination associated with the selected white balance, or ROI is changed.*
 
-```text
-Setup checklist:
-- illumination ON
-- X-Rite/target positioned
-- physical focus selector on MF
-- zoom/framing adjusted manually
-- do not move zoom/focus after confirmation
-Is the setup ready to start? [y/N]:
-```
-
-Answer `y` or `yes` only when the physical scene is actually ready. Answer `n` or `no`, or press Enter, to abort. The default is no.
-
-The checklist is important because later stages assume that the setup geometry is stable. The software can read many camera settings, but it cannot know whether the tripod moved or whether the sample is physically in the wrong plane.
-
-### 4.3 What happens after confirmation
-
-The setup workflow performs the camera-side preparation required for the retained setup image. In particular it ensures RAW+JPEG capture, applies and verifies the requested Kelvin white balance, performs the setup focus action, captures the setup image, downloads the retained JPEG, and reads its focal length.
-
-The terminal then reports something similar to:
-
-```text
-CAPTURE_ACCEPTED result='ok'
-setup.jpg: .../setup.jpg
-focal_length_mm: 18.0
-item_id: 1000396
-image width: 4592
-image height: 3448
-Inspect setup.jpg before entering ROI.
-```
-
-At this point, inspect `setup.jpg` before choosing the ROI.
-
-### 4.4 Understanding the ROI
-
-ROI means region of interest.
-
-It is the rectangle inside the image that will later be used for RAW measurements. The ROI should therefore contain the part of the scene that is scientifically meaningful and should avoid irrelevant borders or objects that are not part of the measurement.
-
-The tool asks:
-
-```text
-Enter ROI left top right bottom:
-```
-
-The four numbers are pixel coordinates in the setup JPEG:
-
-```text
-left top right bottom
-```
-
-For example, in a 4592 x 3448 image:
-
-```text
-1148 862 3444 2586
-```
-
-selects the central half of the image width and height.
-
-The tool then shows the interpreted rectangle and asks:
-
-```text
-Use this ROI? [y/N]:
-```
-
-Confirm with `y` only after checking that the ROI is suitable.
-
-### 4.5 Why normalized coordinates are also stored
-
-The setup JPEG and the visible RAW sensor image are not exactly the same size.
-
-For example, a setup JPEG may be:
-
-```text
-4592 x 3448
-```
-
-while the visible RAW data may be:
-
-```text
-4608 x 3464
-```
-
-Copying the same pixel coordinates directly would shift the region slightly.
-
-Lumix G7 Vision therefore also stores normalized coordinates. A central ROI might be represented as:
-
-```text
-left_norm   = 0.25
-top_norm    = 0.25
-right_norm  = 0.75
-bottom_norm = 0.75
-```
-
-When a RAW file is analyzed, those normalized coordinates are mapped to the RAW dimensions. In the example above, the corresponding RAW ROI becomes:
-
-```text
-1152 866 3456 2598
-```
-
-The idea is simple: preserve the same relative part of the image even when JPEG and RAW dimensions differ slightly.
-
-### 4.6 Setup output
-
-A successful setup contains exactly:
+A successful Setup creates:
 
 ```text
 setup/
@@ -313,1202 +107,510 @@ setup/
     setup.json
 ```
 
-`setup.jpg` is the retained setup image.
+`lumix_optimize.py` reads `setup.json`. ISO, aperture, and shutter are not stored there.
 
-`setup_roi.jpg` is an annotated copy showing the chosen ROI. The original `setup.jpg` is not overwritten.
 
-`setup.json` contains three top-level elements:
+At the end of Setup, the next stage reads `setup/setup.json`.
 
-```text
-focal_length_mm
-white_balance_kelvin
-roi
-```
+## 4. Optimize exposure (`lumix_optimize.py`)
 
-It deliberately does not contain ISO, aperture, or shutter speed. Those are acquisition settings and are chosen during optimization.
+The optimizer searches shutter duration from real RAW sensor data. ISO and aperture remain operator choices because they affect noise, depth of field, and the experimental design.
 
-### 4.7 When setup should be repeated
-
-Repeat setup if any of the following changes:
-
-- camera position;
-- focal length or zoom;
-- focus geometry;
-- sample plane;
-- illumination for which white balance was defined;
-- ROI needed for the experiment.
-
-Do not reuse an old setup simply because the camera is the same.
-
-## 5. Stage 2 - Choose ISO and aperture, then optimize shutter
-
-The second stage determines the exposure configuration used by the definitive experiment.
-
-The tool is:
-
-```text
-tools/lumix_optimize.py
-```
-
-The central design principle is:
-
-```text
-ISO       -> operator choice
-aperture  -> operator choice
-shutter   -> software search
-```
-
-This separation matters because ISO and aperture affect more than brightness.
-
-ISO influences amplification and noise. Aperture influences depth of field and optical behavior. Those choices belong to the experiment design.
-
-For a chosen ISO and aperture, the software searches the available G7 shutter settings using measurements from real RAW files.
-
-### 5.1 Command
-
-A typical command is:
+**Command**
 
 ```sh
-uv run python tools/lumix_optimize.py \
-    my_study/setup \
-    my_study/optimize \
-    my_study/experiment \
-    --iso 800 \
-    --aperture 8 \
-    --start-shutter 1 \
-    --max-shutter-seconds 4.0 \
-    --snr-esample 3
+uv run python tools/lumix_optimize.py my_study/setup my_study/optimize my_study/experiment --host 192.168.54.1 --iso 800 --aperture 8 --start-shutter 1 --max-shutter-seconds 4.0 --snr-esample 3
 ```
 
-The arguments are:
+The parameters are:
 
-```text
-setup_workspace         completed setup directory
-optimize_workspace      directory for optimization RAWs and CSV files
-experiment_root         new definitive experiment directory
---host                  camera address
---iso                   operator-selected starting ISO, required
---aperture              operator-selected starting aperture, required
---start-shutter         first shutter used to seed the search, default "1"
---max-shutter-seconds   upper search limit in seconds, default 4.0
---snr-esample           number of same-setting frames used for temporal SNR, default 3
-```
+| Argument | Required | Default | Practical meaning |
+| --- | --- | --- | --- |
+| `setup_workspace` | yes | none | completed Setup directory |
+| `optimize_workspace` | yes | none | directory for optimization RAWs and CSV files |
+| `experiment_root` | yes | none | new definitive experiment directory created after selection |
+| `--host` | no | `192.168.54.1` | camera address |
+| `--iso` | yes | none | starting ISO selected by the operator |
+| `--aperture` | yes | none | starting aperture selected by the operator |
+| `--start-shutter` | no | `1` | display shutter used as the search seed |
+| `--max-shutter-seconds` | no | `4.0` | exclusive upper duration for shutter search; `4.0` allows values below 4 s, while `none` removes the cap |
+| `--snr-esample` | no | `3` | total number of same-setting RAWs used for temporal SNR |
 
-`--max-shutter-seconds none` removes the explicit search cap.
+With `--snr-esample 3`, the selected SAFE RAW is frame 1 and only two additional replicas are captured.
 
-The experiment root must be fresh. The optimizer creates the definitive experiment only after you accept a configuration.
+**Evaluation metrics**
+For each candidate configuration, a RAW file is acquired and its ROI analyzed. The main metrics are
 
-### 5.2 Understanding shutter notation
+* **RAW_EV** - a project-specific exposure offset derived from RAW sensor data. Values near zero are near the optimization target.
+* **Percentiles (p99.9, p99.99)** - describe the bright end of the signal without letting one extreme pixel dominate the decision.
+* **Clipped fraction** - the proportion of relevant sensor sites that have reached the upper RAW limit.
+* **Sharpness** - a comparative metric that is meaningful when scene, ROI, geometry, and focus remain comparable.
 
-The G7 display notation and shutter time in seconds are not always written the same way.
+**Interactive command menu**
+After a measured configuration is shown, the operator chooses the next action.
 
-For example:
+* `iso N` changes the operator-selected ISO.
+* `f X` changes the operator-selected aperture.
+* `r` repeats the optimization cycle.
+* `use` accepts the current measured configuration and creates the definitive experiment.
+* `q` terminates without selecting a configuration.
 
-```text
-shutter display "2" -> 1/2 s -> 0.5 seconds
-shutter display "1" -> 1 s
-shutter display "2s" -> 2 seconds
-```
-
-This distinction is why the terminal may show both a display value and `shutter_s`.
-
-### 5.3 What the optimizer actually measures
-
-For each candidate shutter, the program captures a real RAW file and measures the selected ROI.
-
-It does not assume that a requested setting produced the expected image. It decodes the RAW and checks the recorded camera metadata.
-
-A measurement may look like:
-
-```text
-MEASURED iso=800 aperture=8.0 shutter=2 RAW_EV=-0.1518 sharpness_mean=0.0400 focal_length_mm=18.0 acquisition_settings_match=True raw_filename=DO1000401.RW2
-```
-
-This says:
-
-- requested and recorded ISO are 800;
-- aperture is f/8;
-- the camera display value `2` represents 0.5 s;
-- the measured RAW exposure is close to the target;
-- a comparative sharpness value was calculated;
-- focal length remains 18 mm;
-- the RAW metadata agree with the requested acquisition settings.
-
-### 5.4 RAW_EV in plain language
-
-RAW_EV is a compact description of how the bright green sensor values compare with the exposure target used by the optimizer.
-
-You do not need to treat RAW_EV as a conventional photographic light-meter reading. In this project it is an analysis quantity derived directly from the RAW sensor data.
-
-A value close to zero means the measured exposure is close to the optimizer target.
-
-The important idea is that the target is evaluated from actual RAW data, not from a brightness estimate made before capture.
-
-### 5.5 Why green sensor sites are important
-
-A Bayer sensor does not record red, green, and blue at every pixel. Individual sensor sites are assigned to different color filters.
-
-There are two green site groups, commonly called G1 and G2. Lumix G7 Vision reports high percentiles and clipping for both groups because they provide a useful view of exposure behavior across the RAW mosaic.
-
-For example:
-
-```text
-G1_p99.9
-G2_p99.9
-G1_p99.99
-G2_p99.99
-G1_clip
-G2_clip
-```
-
-A percentile such as p99.9 asks: how bright is the value below which 99.9% of the measured sites fall?
-
-This is more robust than looking only at the single brightest sensor site, which may be an isolated highlight or defect.
-
-### 5.6 Clipping
-
-Clipping occurs when sensor values reach the upper recording limit and can no longer represent additional light.
-
-A small isolated count and widespread clipping are not the same thing. For this reason the optimizer reports clipping quantitatively instead of reducing the decision to a simple yes/no statement based on one pixel.
-
-### 5.7 Sharpness
-
-The optimizer also reports a sharpness metric.
-
-Treat it as a comparative measurement, not an absolute score of image quality.
-
-Meaningful comparisons require approximately the same:
-
-- ROI;
-- scene;
-- geometry;
-- focus;
-- exposure conditions.
-
-ISO noise can also influence a sharpness metric, so a larger number is not automatically a better experimental configuration.
-
-### 5.8 Temporal SNR
-
-Once a SAFE shutter has been selected for the current ISO and aperture, the tool can measure temporal signal-to-noise ratio, or SNR.
-
-With:
-
-```text
---snr-esample 3
-```
-
-three images at exactly the same settings form one SNR measurement group.
-
-The first image is the already selected SAFE RAW. Only two additional captures are needed.
-
-This distinction is important:
-
-- these three images are deliberate technical replicas for SNR;
-- ordinary time-series images acquired later are not SNR replicas.
-
-The terminal reports values for R, G1, G2, and B, including signal, temporal noise, SNR, and SNR in decibels.
-
-A higher SNR means that frame-to-frame variation is smaller relative to the measured signal. It should still be interpreted in the context of the experiment rather than as a universal pass/fail number.
-
-### 5.9 The interactive decision prompt
-
-After a measured configuration, the optimizer asks:
-
-```text
-next: iso N=manual ISO, f X=aperture, r=repeat, use=select, q=quit:
-```
-
-The choices are:
-
-```text
-use       accept the measured configuration
-r         repeat optimization at the current operator choices
-iso N     manually choose a new ISO, for example: iso 400
-f X       manually choose a new aperture, for example: f 5.6
-q         finish without selecting a configuration
-```
-
-The software never decides a new ISO or aperture on its own. If you enter a different ISO or aperture, that is a new operator decision. The software uses the previous real measurement only to choose a sensible starting shutter for the next search.
-
-### 5.10 What is saved during optimization
-
-A typical optimization workspace contains:
+The optimization workspace records how the exposure decision was reached:
 
 ```text
 optimize/
     raws/
-        DO....RW2
-        DO....json
-        ...
     analysis.csv
     metrics.csv
 ```
 
-The RAW files used during the search are kept. This makes the exposure decision inspectable rather than ephemeral.
-
-`analysis.csv` stores detailed measurements for accepted SAFE measurements.
-
-`metrics.csv` stores the compact optimizer-facing measurements, including RAW_EV and temporal SNR where available.
-
-When you type `use`, the optimizer creates the definitive experiment root:
+When you choose `use`, the tool creates the definitive experiment and writes:
 
 ```text
-experiment/
-    manifest.json
-    reference/
-    series/
+experiment/manifest.json
 ```
 
-At this stage `reference/` and `series/` are still empty.
+The manifest carries forward the setup plus the selected requested ISO, aperture, and shutter duration. The optimization RAWs and CSV files are not copied into `experiment/`, so preserve the `optimize/` directory when that history matters.
 
-The selected acquisition settings are written to the experiment manifest.
 
-### 5.11 Example from hardware validation
+At the end of Optimize, `lumix_acquire.py` reads the selected experiment configuration from `experiment/manifest.json`.
 
-One real G7 validation run used:
+## 5. Acquire the time series (`lumix_acquire.py`)
 
-```text
-ISO       800
-aperture  8.0
-```
+This tool executes the experiment on a frozen absolute timeline.
 
-The optimizer searched real RAW captures and selected:
+The available subcommands are `start`, `resume`, and `status`.
 
-```text
-shutter_seconds = 0.5
-RAW_EV          = -0.1518
-```
-
-This example demonstrates the workflow. It is not a recommendation that every experiment should use ISO 800, f/8, or 0.5 s.
-
-## 6. Stage 3 - Acquire the reference and time series
-
-The third stage creates the definitive experimental data.
-
-The tool is:
-
-```text
-tools/lumix_acquire.py
-```
-
-It has three subcommands:
-
-```text
-start
-resume
-status
-```
-
-### 6.1 What `start` does
-
-`start` performs the complete fresh acquisition workflow:
-
-1. reads the experiment created by the optimizer;
-2. acquires or reuses the definitive reference;
-3. asks the operator to place the samples;
-4. verifies that the camera still matches the experiment settings;
-5. creates the absolute time-series plan;
-6. acquires slot 0;
-7. continues the remaining planned slots.
-
-The orchestration does not change exposure, zoom, focus, or white balance. It checks that the camera still matches the experiment.
-
-### 6.2 Starting a series
-
-A typical command is:
+### 5.1 Start a new acquisition
 
 ```sh
-uv run python tools/lumix_acquire.py start \
-    my_study/experiment \
-    --host 192.168.54.1 \
-    --acquisition-minutes 60 \
-    --step-minutes 5
+uv run python tools/lumix_acquire.py start my_study/experiment --host 192.168.54.1 --acquisition-minutes 60 --step-minutes 10
 ```
 
-The optional argument:
+The `start` parameters are:
 
-```text
---start-delay-minutes
-```
+| Argument | Required | Default | Practical meaning |
+| --- | --- | --- | --- |
+| `experiment_root` | yes | none | experiment created by the optimizer |
+| `--host` | no | `192.168.54.1` | camera address |
+| `--acquisition-minutes` | yes | none | total planned time span |
+| `--step-minutes` | yes | none | interval between planned acquisitions |
+| `--start-delay-minutes` | no | `0` | delay before the first planned slot |
 
-can delay the planned start of slot 0.
+The total span must define an integer number of equal intervals. The series includes the first slot at `t=0`. For example, 4 minutes with a 2-minute step produces planned slots at 0, 2, and 4 minutes.
 
-### 6.3 How the number of slots is calculated
-
-You provide:
-
-- total acquisition duration;
-- interval between time points.
-
-The duration must contain an integer number of intervals.
-
-The number of requested frames is:
-
-```text
-number of intervals + 1
-```
-
-For example:
-
-```text
-acquisition duration = 4 min
-step                 = 2 min
-```
-
-contains two intervals:
-
-```text
-0 -> 2 min
-2 -> 4 min
-```
-
-so the series contains three slots:
-
-```text
-series_index 0   t = 0 min
-series_index 1   t = 2 min
-series_index 2   t = 4 min
-```
-
-A duration of 5 minutes with a 2-minute step is rejected because it would not define an integer number of equal intervals.
-
-### 6.4 The reference image
-
-If the experiment has no reference yet, `start` asks:
-
-```text
-place X-Rite/reference target in final sample plane, illumination ON, keep framing/zoom/focus unchanged
-Is the reference target ready for capture? [y/N]:
-```
-
-Answer `y` or `yes` only after the reference is in the final sample plane. Answer `n` or `no`, or press Enter, to abort. The default is no.
-
-The reference is acquired with the selected experimental exposure settings and stored separately under:
-
-```text
-experiment/reference/
-```
-
-The current workflow records a reference image, but the deferred X-Rite/Pantone color-calibration development phase is not part of version 0.2.0. The presence of a reference image should not be confused with a complete color-calibration pipeline.
-
-### 6.5 Replacing the reference with samples
-
-After the reference is complete, the program asks you to remove the target and position the real samples:
-
-```text
-reference complete: remove X-Rite, place experimental samples, do not move camera/zoom, keep MF, do not refocus, do not change exposure/WB
-Are the experimental samples ready? [y/N]:
-```
-
-Answer `y` or `yes` only when the samples are correctly positioned. Answer `n` or `no`, or press Enter, to abort. The default is no.
-
-Immediately after this confirmation, the program verifies the camera settings and materializes the definitive time-series plan.
-
-### 6.6 The timeline is absolute
-
-Suppose the series plan begins at time `T0` with a 120-second step.
-
-The planned slots are:
-
-```text
-slot 0 -> T0
-slot 1 -> T0 + 120 s
-slot 2 -> T0 + 240 s
-```
-
-These times are fixed when the plan is created.
-
-If acquisition and download of slot 0 take several seconds, slot 1 does not become:
-
-```text
-completion of slot 0 + 120 s
-```
-
-It remains:
-
-```text
-T0 + 120 s
-```
-
-This prevents delays from accumulating through a long experiment.
-
-### 6.7 `series_index` is the identity of a time point
-
-Every definitive series RAW carries an explicit integer `series_index` in its final sidecar.
-
-For a three-frame series this is typically:
-
-```text
-0
-1
-2
-```
-
-This number is the authoritative identity of the time point.
-
-Lumix G7 Vision does not guess slot identity from:
-
-- filename;
-- camera item number;
-- file order;
-- capture timestamp;
-- nearest time.
-
-This is important because all of those values can be misleading after interruption, recovery, copying, or missing frames.
-
-### 6.8 The tool may appear quiet while it waits
-
-During a time series, `lumix_acquire.py` does not necessarily print a message for every waiting period or every slot.
-
-A quiet terminal can simply mean that the program is sleeping until the next absolute deadline.
-
-Do not assume that the process has stopped only because no text is appearing.
-
-If you need a read-only summary after the process has finished, use the `status` command.
-
-### 6.9 Checking status
-
-Run:
+Check status without connecting to the camera:
 
 ```sh
 uv run python tools/lumix_acquire.py status my_study/experiment
 ```
 
-An example result is:
-
-```text
-total=3 complete=2 missed=1 unresolved=0 future=0
-0  2026-08-25T16:01:17.515000+02:00  COMPLETE  series/DO1000409.RW2
-1  2026-08-25T16:03:17.515000+02:00  MISSED  -
-2  2026-08-25T16:05:17.515000+02:00  COMPLETE  series/DO1000410.RW2
-```
-
-The possible states are:
-
-```text
-COMPLETE     a final RAW and sidecar own the slot
-FUTURE       the planned time has not arrived yet
-MISSED       the planned time passed with no capture provenance
-UNRESOLVED   capture-related provenance exists but the outcome still needs resolution
-```
-
-### 6.10 Why a missed slot stays missed
-
-A time point that has passed without a definitive capture is reported as `MISSED`.
-
-The program does not take a late photograph and pretend that it belongs to the earlier time.
-
-This protects the time axis of the experiment.
-
-For example, if slot 1 was planned for 16:03 but the program was stopped until 16:04, slot 1 remains missing. If slot 2 is still in the future, it can still be acquired at its original time.
-
-### 6.11 Resuming an interrupted series
-
-Use:
+Resume a cleanly interrupted series:
 
 ```sh
 uv run python tools/lumix_acquire.py resume my_study/experiment --host 192.168.54.1
 ```
 
-`resume` does not ask for a new duration or interval because the original series plan is already frozen.
+`status` takes only `experiment_root` and does not connect to the camera.
 
-Before continuing, it:
+`resume` takes `experiment_root` plus optional `--host`. It uses the original frozen plan and does not create a new timeline.
 
-1. checks for recoverable capture provenance;
-2. refuses ambiguous unresolved states;
-3. rebuilds the redundant manifest index from validated local artifacts;
-4. continues only with slots that are still `FUTURE`.
+**Execution sequence**
 
-It does not recapture slots that are already `COMPLETE`.
+1. **Reference acquisition** - place the reference target in the final sample plane and confirm `Is the reference target ready for capture? [y/N]:`. If a valid reference already exists, the workflow reuses it and does not ask for another reference capture. The current 0.2.x workflow records the reference but does not yet derive or apply an experiment-wide X-Rite/Pantone color-correction profile.
+2. **Sample placement** - remove the reference target, place the experimental samples without altering geometry, and confirm `Are the experimental samples ready? [y/N]:`.
+3. **Absolute timeline** - acquisitions are bound to fixed planned times. A late capture does not shift later slots, so timing drift does not accumulate.
 
-It does not recapture slots that have become `MISSED`.
+For the y/n confirmations, `y` and `yes` continue. `n`, `no`, or Enter abort. Unrecognized answers are not treated as consent.
 
-It does not create a new schedule.
+### 5.2 Slot status and identity
 
-### 6.12 A validated interruption example
+Every time point is assigned an integer `series_index`. Identity is explicitly coded in the sidecar and is never inferred from heuristics like nearest timestamp or filename.
 
-In a real hardware validation, a three-slot plan had deadlines:
+The possible states are
 
-```text
-slot 0 -> 16:01:17.515
-slot 1 -> 16:03:17.515
-slot 2 -> 16:05:17.515
-```
+* `COMPLETE` means that a valid RAW and sidecar are finalized.
+* `MISSED` means that the planned time expired without a finalized acquisition.
+* `FUTURE` means that the planned time has not yet occurred.
+* `UNRESOLVED` means that incomplete capture provenance exists and recovery is required.
 
-The process was safely stopped after slot 0 had been fully finalized. Resume was started after slot 1 had expired but before slot 2.
+After acquisition, the Offline tool reads the manifest, finalized RAW files, sidecars, and any persisted recovery provenance.
 
-The final status was:
+## 6. Offline operations (`lumix_offline.py`)
 
-```text
-slot 0 -> COMPLETE
-slot 1 -> MISSED
-slot 2 -> COMPLETE
-```
+`validate`, `analyze`, and `rebuild-manifest` are camera-free. `recover` is the exception because it may reconnect to the camera either to resolve a capture journal against the current media listing or to complete the download of an already identified RAW.
 
-The original `planned_start` remained unchanged. This demonstrated that resume continues the original experiment rather than creating a new time axis.
+**Subcommands**
+`validate`, `analyze`, and `rebuild-manifest` take an experiment root.
 
-## 7. What is stored in the definitive experiment
+`recover` can take either an experiment root or a standalone recoverable acquisition directory such as `optimize/raws`.
 
-A typical completed experiment looks like:
+Only `recover` also accepts
 
 ```text
-experiment/
-    manifest.json
-    reference/
-        DO....RW2
-        DO....json
-    series/
-        DO....RW2
-        DO....json
-        DO....RW2
-        DO....json
-    analysis.csv
+--host
+--download-attempts
 ```
 
-`analysis.csv` appears after offline analysis has been run.
-
-### 7.1 RAW files
-
-The `.RW2` files are the original Panasonic RAW captures downloaded from the camera.
-
-They are the primary image data. Lumix G7 Vision does not convert them into a new scientific image format before analysis.
-
-### 7.2 Final sidecars
-
-Each completed RAW has a JSON file with the same stem:
-
-```text
-DO1000405.RW2
-DO1000405.json
-```
-
-The sidecar records the context needed to interpret that RAW, including:
-
-- RAW filename;
-- host capture timestamp;
-- focal length read from the RAW;
-- the concrete ROI mapped to that RAW geometry;
-- requested ISO;
-- requested aperture;
-- requested shutter time;
-- `series_index` when the RAW belongs to a time-series slot;
-- `measurement_id` and `snr_esample` when the RAW belongs to a deliberate SNR measurement group.
-
-Scientific measurements themselves are not stored in the sidecar. They can be recomputed from the RAW.
-
-### 7.3 `manifest.json`
-
-The manifest describes the experiment as a whole. It contains:
-
-- experiment identity;
-- creation time;
-- setup context;
-- selected acquisition settings;
-- reference path;
-- frozen series plan;
-- inventory of completed series RAWs.
-
-The manifest inventory is intentionally redundant.
-
-The final per-RAW sidecars are the authoritative local source for individual RAW provenance. If the manifest index becomes stale, Lumix G7 Vision can rebuild it from the validated local artifacts.
-
-### 7.4 Why there is both a sidecar and a manifest
-
-Think of the difference this way:
-
-```text
-sidecar  -> tells the story of one RAW
-manifest -> summarizes the experiment
-```
-
-If one RAW says it belongs to `series_index = 2`, that explicit local identity is more important than its position in a manifest list.
-
-This design makes recovery safer after interruption or partial file operations.
-
-## 8. Temporary provenance and safe recovery
-
-A network-controlled camera creates a special problem: a timeout does not always tell us whether the physical shutter was activated.
-
-Lumix G7 Vision therefore records temporary provenance around a capture.
-
-### 8.1 Capture journal
-
-Immediately before a physical capture, the software writes a capture journal.
-
-At this moment the new camera media item does not exist yet, so the journal records what is already known:
-
-- intended settings;
-- capture timestamp;
-- pre-capture media baseline;
-- ROI context;
-- optional series or measurement identity.
-
-The journal means:
-
-```text
-a physical capture may have been attempted, but its new media identity has not yet been resolved
-```
-
-### 8.2 Pending provenance
-
-After the camera media item and RAW filename have been identified, the software can write a `.pending.json` file.
-
-Pending provenance adds information such as the camera item identity and the RAW filename, but the RAW may not yet have been completely downloaded and finalized.
-
-### 8.3 Final sidecar
-
-After the RAW exists locally, decodes correctly, and its final ROI and focal length are known, the definitive sidecar is written.
-
-Only after successful finalization is the pending provenance removed.
-
-### 8.4 Why the camera capture is not blindly retried
-
-Suppose the software sends the shutter command and the network connection times out before the reply arrives.
-
-Two possibilities exist:
-
-```text
-A. the camera did not take the photograph
-B. the camera did take the photograph but the confirmation was lost
-```
-
-The computer cannot safely distinguish them merely from the timeout.
-
-Repeating the shutter command could therefore create an unnoticed duplicate.
-
-For this reason, Lumix G7 Vision does not blindly retry an uncertain physical capture.
-
-Download retry is different. Once the camera item is known, retrying transfer of the same RAW does not create a new photograph.
-
-## 9. Stage 4 - Work with an experiment after acquisition
-
-The fourth tool is:
-
-```text
-tools/lumix_offline.py
-```
-
-It provides four subcommands:
-
-```text
-validate
-analyze
-rebuild-manifest
-recover
-```
-
-The name `offline` describes its role outside the normal live acquisition workflow, but one important distinction must be understood:
-
-```text
-validate          fully offline
-analyze           fully offline
-rebuild-manifest  fully offline
-recover           may connect to the camera
-```
-
-Recovery may need the camera if a RAW was identified but not yet downloaded, or if a capture journal must be reconciled with camera media.
-
-## 10. Validate an experiment
-
-Use:
-
-```sh
-uv run python tools/lumix_offline.py validate my_study/experiment
-```
-
-Validation does not modify the experiment.
-
-It checks the consistency chain from the manifest to local RAW files, sidecars, and decoded RAW metadata.
-
-A successful result looks similar to:
-
-```text
-VALID experiment_id=... reference=reference/DO....RW2 series_frames=12
-```
-
-Validation is useful before analysis, archiving, or sharing the experiment.
-
-It can detect problems such as:
-
-- unresolved capture provenance;
-- missing RAW or sidecar;
-- orphan sidecar;
-- stale manifest index;
-- contradictory requested and recorded metadata;
-- invalid experiment structure.
-
-The validator reports these problems rather than silently repairing them.
-
-## 11. Analyze a completed series
-
-Run:
-
-```sh
-uv run python tools/lumix_offline.py analyze my_study/experiment
-```
-
-The analyzer works only on slots currently classified `COMPLETE`.
-
-It processes them in explicit `series_index` order and writes:
-
-```text
-experiment/analysis.csv
-```
-
-A successful terminal message looks like:
-
-```text
-ANALYZED experiment_id=... series_frames=... output=analysis.csv
-```
-
-The analysis is recomputed from local RAW data and final sidecars. This is an important reproducibility feature: the measurements do not have to be trusted simply because they were printed during live acquisition.
-
-## 12. Rebuild a stale manifest index
-
-Use:
-
-```sh
-uv run python tools/lumix_offline.py rebuild-manifest my_study/experiment
-```
-
-This command does not recreate a missing experiment definition from scratch.
-
-It keeps the existing Manifest V1 experiment and rebuilds only the redundant reference and inventory indexes from validated local RAW and sidecar artifacts.
-
-This distinction matters because the manifest contains experiment-level information that cannot be safely guessed from filenames alone.
-
-A successful result looks similar to:
-
-```text
-REBUILT experiment_id=... reference=... series_frames=...
-```
-
-## 13. Recover an interrupted acquisition
-
-Recovery is the operation to use when an acquisition left a capture journal or `.pending.json` file.
-
-For an experiment root:
+`validate`, `analyze`, and `rebuild-manifest` do not accept camera options.
+
+
+* **`validate`** verifies the internal consistency of the experiment and local artifacts. It performs no write operations.
+  
+  ```sh
+  uv run python tools/lumix_offline.py validate my_study/experiment
+  ```
+* **`analyze`** validates the dataset, then computes and atomically writes `experiment/analysis.csv`. The file contains one row per `COMPLETE` slot, sorted by `series_index`; missing slots do not generate placeholder rows.
+  
+  ```sh
+  uv run python tools/lumix_offline.py analyze my_study/experiment
+  ```
+* **`rebuild-manifest`** rebuilds the redundant reference and inventory indexes of an existing manifest from validated local RAW and sidecar artifacts. It does not recreate a lost manifest or invent setup, acquisition settings, or the series plan.
+  
+  ```sh
+  uv run python tools/lumix_offline.py rebuild-manifest my_study/experiment
+  ```
+
+### 6.1 Recover an incomplete acquisition
+
+If an acquisition is interrupted (e.g., network failure post-shutter command), the software leaves a temporary trace (a capture journal or a `.pending.json` file). The system explicitly prohibits blind re-execution of a shutter command to avoid duplicate acquisitions.
+
+To recover an experiment state when persisted provenance identifies one unambiguous target, use:
 
 ```sh
 uv run python tools/lumix_offline.py recover my_study/experiment --host 192.168.54.1
 ```
 
-For a standalone acquisition directory containing recoverable provenance:
+To recover a standalone optimization RAW directory, use:
 
 ```sh
-uv run python tools/lumix_offline.py recover path/to/directory --host 192.168.54.1
+uv run python tools/lumix_offline.py recover my_study/optimize/raws --host 192.168.54.1
 ```
 
-Recovery is deliberately conservative.
+`--download-attempts` controls retries of the same known download and defaults to `3`. Recovery never repeats the physical capture.
 
-If the local state is ambiguous, the program stops rather than choosing a file by timestamp, filename similarity, or another heuristic.
+*`recover` resolves the result of an already-attempted capture or download. `resume` continues future slots of an existing series plan. Recovery never means taking the photograph again.*
 
-A useful rule is:
+## 7. Understand the output files
+
+The workflow produces three different CSV files. They have different meanings and should not be treated as interchangeable.
+
+| File                      | Generator                  | Row Definition                | Purpose                                                    |
+|:------------------------- |:-------------------------- |:----------------------------- |:---------------------------------------------------------- |
+| `optimize/analysis.csv`   | `lumix_optimize.py`        | One selected optimization RAW | Granular RAW diagnostics during exposure search.           |
+| `optimize/metrics.csv`    | `lumix_optimize.py`        | One configuration + SNR group | Evaluate exposure viability and Temporal SNR*.             |
+| `experiment/analysis.csv` | `lumix_offline.py analyze` | One `COMPLETE` time point     | Final dataset for downstream biological/physical analysis. |
+
+*\*Temporal SNR is computed only from deliberate same-setting replicas during optimization. Experimental time-series frames are excluded because the sample may genuinely change between time points.*
+
+### 7.1 Interpret the analysis data
+
+* **Bayer channels** are kept as `R`, `G1`, `G2`, and `B`. The two green sites remain distinct because they occupy different physical positions in the sensor pattern.
+* **Black and white levels** come from RAW metadata and define the baseline and upper range used for normalization.
+* **Verification fields** such as `iso_matches`, `shutter_matches`, and `acquisition_settings_match` compare requested settings with the metadata recorded in the RAW.
+
+## 8. Panasonic G7 reference
+
+The following values were established for the Panasonic Lumix DMC-G7 running firmware D2.80. Lens-dependent restrictions still apply.
+
+### 8.1 ISO
+
+Known values are:
 
 ```text
-uncertain identity -> preserve evidence and stop
-unambiguous identity -> recover
+200, 250, 320, 400, 500, 640, 800, 1000, 1250, 1600, 2000, 2500,
+3200, 4000, 5000, 6400, 8000, 10000, 12800, 16000, 20000, 25600, auto
 ```
 
-### 13.1 Recovery when the RAW is already local
+Requests for ISO 100, 125, and 160 resolve to ISO 200 on the tested G7.
 
-If the correct RAW already exists locally and the pending provenance is unambiguous, recovery can decode the RAW, create the final sidecar, and remove the pending file without needing to capture anything again.
+The optimizer CLI requires a numeric operator-selected ISO. `auto` belongs to the lower-level camera capability and is not used as an optimizer choice.
 
-### 13.2 Recovery when download is incomplete
+### 8.2 White balance
 
-If the camera media identity is already known but the RAW is not local, recovery can reconnect and retry download of that same media item.
+The operational Setup tool accepts a Kelvin white balance from 2500 K to 10000 K in 100 K increments. Presets and the complete reference are summarized later in this section.
 
-This is safe because it does not create a second photograph.
+### 8.3 Reachable focus coordinates
 
-### 13.3 Recovery never means "take the photo again"
+The Panasonic protocol uses a 0-1000 integer coordinate system with center at 500,500. On the tested G7, the practically reachable region was approximately:
 
-Recovery is about resolving the result of a previous capture attempt.
+* **X-axis** - 296 to 703
+* **Y-axis** - 278 to 721
 
-It is not permission to send another shutter command for the same intended observation.
+### 8.4 Shutter-speed reference
 
-## 14. Understanding the measurements
+The G7 uses display notation and Panasonic raw values. A display value without `s` is reciprocal notation, so `2` means 1/2 s while `2s` means 2 seconds.
 
-This section explains the main quantities you will see in optimization and offline analysis.
+| Display | Exposure time | Panasonic raw |
+| --- | --- | --- |
+| `4000` | 1/4000 s | `3072/256` |
+| `3200` | 1/3200 s | `2987/256` |
+| `2500` | 1/2500 s | `2902/256` |
+| `2000` | 1/2000 s | `2816/256` |
+| `1600` | 1/1600 s | `2731/256` |
+| `1300` | 1/1300 s | `2646/256` |
+| `1000` | 1/1000 s | `2560/256` |
+| `800` | 1/800 s | `2475/256` |
+| `640` | 1/640 s | `2390/256` |
+| `500` | 1/500 s | `2304/256` |
+| `400` | 1/400 s | `2219/256` |
+| `320` | 1/320 s | `2134/256` |
+| `250` | 1/250 s | `2048/256` |
+| `200` | 1/200 s | `1963/256` |
+| `160` | 1/160 s | `1878/256` |
+| `125` | 1/125 s | `1792/256` |
+| `100` | 1/100 s | `1707/256` |
+| `80` | 1/80 s | `1622/256` |
+| `60` | 1/60 s | `1536/256` |
+| `50` | 1/50 s | `1451/256` |
+| `40` | 1/40 s | `1366/256` |
+| `30` | 1/30 s | `1280/256` |
+| `25` | 1/25 s | `1195/256` |
+| `20` | 1/20 s | `1110/256` |
+| `15` | 1/15 s | `1024/256` |
+| `13` | 1/13 s | `939/256` |
+| `10` | 1/10 s | `854/256` |
+| `8` | 1/8 s | `768/256` |
+| `6` | 1/6 s | `683/256` |
+| `5` | 1/5 s | `598/256` |
+| `4` | 1/4 s | `512/256` |
+| `3.2` | 1/3.2 s | `427/256` |
+| `2.5` | 1/2.5 s | `342/256` |
+| `2` | 1/2 s | `256/256` |
+| `1.6` | 1/1.6 s | `171/256` |
+| `1.3` | 1/1.3 s | `86/256` |
+| `1` | 1 s | `0/256` |
+| `1.3s` | 1.3 s | `-85/256` |
+| `1.6s` | 1.6 s | `-170/256` |
+| `2s` | 2 s | `-256/256` |
+| `2.5s` | 2.5 s | `-341/256` |
+| `3.2s` | 3.2 s | `-426/256` |
+| `4s` | 4 s | `-512/256` |
+| `5s` | 5 s | `-682/256` |
+| `6s` | 6 s | `-768/256` |
+| `8s` | 8 s | `-853/256` |
+| `10s` | 10 s | `-938/256` |
+| `13s` | 13 s | `-1024/256` |
+| `15s` | 15 s | `-1109/256` |
+| `20s` | 20 s | `-1194/256` |
+| `25s` | 25 s | `-1280/256` |
+| `30s` | 30 s | `-1365/256` |
+| `40s` | 40 s | `-1450/256` |
+| `50s` | 50 s | `-1536/256` |
 
-### 14.1 RAW values
+The tested G7 physically applies at most 1/4000 s through this control path. Known faster values are rejected because the camera can acknowledge them while remaining clamped at 1/4000 s.
 
-A RAW file contains values recorded close to the sensor level, before the full processing used to create a normal JPEG.
-
-This makes RAW data useful for quantitative work, but the values still need interpretation. Sensor values have a black reference level, an upper usable range, and a Bayer color pattern.
-
-### 14.2 Black level
-
-A sensor does not necessarily encode complete darkness as numerical zero.
-
-The black level describes the sensor baseline that should be considered when normalizing the recorded values.
-
-Lumix G7 Vision reads the black-level information from the RAW metadata rather than assuming a universal constant.
-
-### 14.3 White level
-
-The white level describes the upper RAW code range used for normalization.
-
-Values near the top of this range have little or no remaining headroom.
-
-### 14.4 Normalized values
-
-For exposure analysis, the RAW values are interpreted relative to black and white levels.
-
-This makes a value near 0 correspond roughly to the dark end of the usable RAW range and a value near 1 correspond to the high end.
-
-It does not mean that 0.5 is "half as bright" in every photographic or perceptual sense. It is a normalized sensor-level quantity.
-
-### 14.5 Percentiles
-
-The optimizer reports high percentiles such as p99.9 and p99.99.
-
-A p99.9 value means that 99.9% of the relevant sensor sites are at or below that value.
-
-Percentiles are useful because they describe the bright end of the image without allowing one extreme pixel to dominate the decision.
-
-### 14.6 Clipping fraction
-
-Clipping fraction reports how much of the measured region is at the upper limit.
-
-A value such as:
+Long exposures above 1 second use signed Panasonic values. For example
 
 ```text
-1.0e-06
+2 s -> -256/256
 ```
 
-means that clipping is extremely rare in that region.
+The camera may report the same 16-bit pattern as `65280/256`; the library normalizes that representation.
 
-The scientific meaning still depends on the scene. A tiny saturated reflection may be irrelevant, while saturation across the actual sample may be unacceptable.
+Bulb is outside the current operational workflow.
 
-### 14.7 RAW_EV
+### 8.5 Aperture reference
 
-RAW_EV tells the optimizer whether the measured high-end green response is below or above its target.
+Known Panasonic aperture keys are
 
-The most useful interpretation for a user is:
+| Aperture | Raw key | Panasonic value |
+| --- | --- | --- |
+| f/1.7 | `392` | `392/256` |
+| f/1.8 | `427` | `427/256` |
+| f/2.0 | `512` | `512/256` |
+| f/2.2 | `598` | `598/256` |
+| f/2.5 | `683` | `683/256` |
+| f/2.8 | `768` | `768/256` |
+| f/3.2 | `854` | `854/256` |
+| f/3.5 | `938` | `938/256` |
+| f/4.0 | `1024` | `1024/256` |
+| f/4.5 | `1110` | `1110/256` |
+| f/5.0 | `1195` | `1195/256` |
+| f/5.6 | `1280` | `1280/256` |
+| f/6.3 | `1366` | `1366/256` |
+| f/7.1 | `1451` | `1451/256` |
+| f/8 | `1536` | `1536/256` |
+| f/9 | `1622` | `1622/256` |
+| f/10 | `1707` | `1707/256` |
+| f/11 | `1792` | `1792/256` |
+| f/13 | `1878` | `1878/256` |
+| f/14 | `1963` | `1963/256` |
+| f/16 | `2048` | `2048/256` |
+| f/18 | `2134` | `2134/256` |
+| f/20 | `2219` | `2219/256` |
+| f/22 | `2304` | `2304/256` |
+
+These are protocol values. The mounted lens and focal length determine the aperture range that can actually be applied.
+
+### 8.6 Picture quality
+
+Known quality values are
 
 ```text
-RAW_EV near 0 -> close to the optimizer exposure target
-negative       -> below that target
-positive       -> above that target
+fine
+standard
+raw_fine
+raw_standard
+raw
 ```
 
-Do not confuse RAW_EV with the exposure compensation scale shown by a camera light meter. It is a project-specific quantity calculated from RAW measurements.
+The controlled scientific workflow requires RAW availability.
 
-### 14.8 Temporal SNR
+### 8.7 White-balance presets
 
-Temporal SNR measures repeatability across multiple captures made with the same settings.
-
-The program compares the same sensor locations across deliberate technical replicas.
-
-Conceptually:
+Known presets are
 
 ```text
-large signal + small frame-to-frame variation -> higher SNR
+auto
+daylight
+cloudy
+shade
+halogen
+flash
 ```
 
-This tells you something about temporal measurement stability, not whether the photograph is aesthetically pleasing.
-
-### 14.9 Sharpness
-
-Sharpness is also a measurement, not a universal quality grade.
-
-It is most useful when comparing images from the same scene, same ROI, same focus geometry, and reasonably comparable exposure conditions.
-
-Use it as supporting evidence rather than as an automatic command to choose the largest value.
-
-## 15. A complete worked example
-
-This example shows the sequence of commands. The numerical exposure choices are illustrative and must be adapted to the real experiment.
-
-Assume a project directory:
+The tested Kelvin range is
 
 ```text
-study/
-    setup/
-    optimize/
-    experiment/
+2500 K to 10000 K
 ```
 
-### Step 1 - Setup
+with 100 K increments.
 
-Prepare the camera and target, activate Wi-Fi remote mode, then run:
+The operational Setup tool uses Kelvin white balance and hides the camera-specific write sequence from the user.
+
+## 9. What to do after an interruption
+
+Use the correct recovery path so that an interruption does not change the meaning of the experiment.
+
+**Condition A - clean interruption between slots**
+If the system halts while idle between planned captures:
+
+1. Check status with `uv run python tools/lumix_acquire.py status my_study/experiment`.
+2. Resume with `uv run python tools/lumix_acquire.py resume my_study/experiment --host 192.168.54.1`.
+   Expired empty slots remain `MISSED`, while future slots retain their original planned timestamps.
+
+**Condition B - unresolved provenance (`.pending.json` or journal exists)**
+If the software halts during capture or download, temporary provenance records may leave the acquisition unresolved. Do not delete these files manually or force a new capture.
+
+1. Run recovery with `uv run python tools/lumix_offline.py recover my_study/experiment --host 192.168.54.1`.
+2. Once recovery has resolved the incomplete acquisition and the experiment is clean, use `resume` if future slots remain.
+
+**Condition C - optimization download failure**
+If an interruption occurs during the optimization phase, run recovery directly on the sub-directory:
+`uv run python tools/lumix_offline.py recover my_study/optimize/raws --host 192.168.54.1`
+
+**Condition D - ambiguous recovery**
+If `recover` cannot identify one unambiguous camera media item, it stops and preserves the evidence. Do not manipulate filenames or inventory records to bypass this safeguard; inspect the dataset manually.
+
+
+## 10. Practical safety rules
+
+Keep these rules in mind during real experiments:
+
+- do not blindly repeat an uncertain physical capture;
+- do not move the camera or zoom after Setup;
+- keep ISO and aperture deliberate operator choices;
+- preserve RAW files together with their sidecars;
+- do not invent or renumber `series_index`;
+- let `MISSED` remain missing;
+- do not use ordinary time-series frames as temporal-SNR replicas;
+- preserve the Setup and Optimize workspaces when the experimental history matters.
+
+## 11. Common problems
+
+### 11.1 Initial connection times out
+
+Check that the camera is in Wi-Fi remote-control mode, the computer is connected to the camera network, the host is correct, and the command was started promptly.
+
+### 11.2 A requested setting does not match the RAW
+
+The G7 can acknowledge a request even when the physical setting is clamped or otherwise differs. The RAW metadata are therefore checked separately.
+
+Do not treat a camera `ok` response as proof that the requested value was physically applied.
+
+### 11.3 The optimizer finds no suitable shutter
+
+Check the operator-selected ISO and aperture, the illumination, and `--max-shutter-seconds`. Change ISO or aperture deliberately rather than forcing the search to accept an unsuitable result.
+
+### 11.4 Acquisition appears idle
+
+The program may simply be waiting for the next absolute deadline. Silence between slots is normal.
+
+### 11.5 `analysis.csv` is missing
+
+Generate it with
 
 ```sh
-uv run python tools/lumix_setup.py study/setup --host 192.168.54.1 --white-balance-kelvin 5000
+uv run python tools/lumix_offline.py analyze my_study/experiment
 ```
 
-Respond to the operator prompts, inspect `setup.jpg`, enter the ROI, and confirm it.
+### 11.6 A slot is `UNRESOLVED`
 
-Check that you have:
+Run recovery before attempting to resume the series.
+
+## 12. Complete workflow example
+
+Assume a study directory
 
 ```text
-study/setup/setup.jpg
-study/setup/setup_roi.jpg
-study/setup/setup.json
+my_study/
 ```
 
-### Step 2 - Optimize
-
-Choose ISO and aperture from your experimental requirements. For example:
+Run Setup
 
 ```sh
-uv run python tools/lumix_optimize.py \
-    study/setup \
-    study/optimize \
-    study/experiment \
-    --iso 800 \
-    --aperture 8 \
-    --start-shutter 1 \
-    --max-shutter-seconds 4.0 \
-    --snr-esample 3
+uv run python tools/lumix_setup.py my_study/setup --host 192.168.54.1 --white-balance-kelvin 5000
 ```
 
-Read the measured RAW values. If the resulting configuration is appropriate, type:
+Run Optimize with operator-selected ISO 800 and f/8
+
+```sh
+uv run python tools/lumix_optimize.py my_study/setup my_study/optimize my_study/experiment --host 192.168.54.1 --iso 800 --aperture 8 --start-shutter 1 --max-shutter-seconds 4.0 --snr-esample 3
+```
+
+When the measured configuration is acceptable, type
 
 ```text
 use
 ```
 
-Check that `study/experiment/manifest.json` exists and that the selected ISO, aperture, and shutter are the intended values.
-
-### Step 3 - Acquire
-
-For a one-hour experiment with one frame every 5 minutes:
+Start a 60-minute time series with one planned frame every 10 minutes
 
 ```sh
-uv run python tools/lumix_acquire.py start \
-    study/experiment \
-    --host 192.168.54.1 \
-    --acquisition-minutes 60 \
-    --step-minutes 5
+uv run python tools/lumix_acquire.py start my_study/experiment --host 192.168.54.1 --acquisition-minutes 60 --step-minutes 10
 ```
 
-Answer `y` to capture the reference when prompted, replace it with the samples, and answer `y` at the samples prompt only when the scene is final.
-
-After acquisition, inspect status:
-
-```sh
-uv run python tools/lumix_acquire.py status study/experiment
-```
-
-### Step 4 - Validate
-
-```sh
-uv run python tools/lumix_offline.py validate study/experiment
-```
-
-### Step 5 - Analyze
-
-```sh
-uv run python tools/lumix_offline.py analyze study/experiment
-```
-
-The final series analysis is written to:
-
-```text
-study/experiment/analysis.csv
-```
-
-## 16. What to do if the program is interrupted
-
-The correct action depends on where the interruption occurred.
-
-### Case A - The series stopped cleanly between slots
-
-Use:
+Check status
 
 ```sh
 uv run python tools/lumix_acquire.py status my_study/experiment
 ```
 
-Then resume with:
-
-```sh
-uv run python tools/lumix_acquire.py resume my_study/experiment --host 192.168.54.1
-```
-
-Expired empty slots remain `MISSED`. Future slots retain their original deadlines.
-
-### Case B - A `.pending.json` file exists
-
-Do not delete it manually.
-
-Use recovery:
+If necessary, recover an unresolved capture or download
 
 ```sh
 uv run python tools/lumix_offline.py recover my_study/experiment --host 192.168.54.1
 ```
 
-### Case C - A capture journal exists
-
-Do not send another shutter command simply because the capture result is unclear.
-
-Use the recovery path so the existing evidence can be reconciled with camera media.
-
-### Case D - More than one unresolved object makes ownership ambiguous
-
-Stop and preserve the directory.
-
-Lumix G7 Vision deliberately refuses heuristic recovery in ambiguous cases. Manual deletion or renaming can destroy the information needed to understand what happened.
-
-## 17. Common problems
-
-### 17.1 `req_acc timed out`
-
-Typical symptom:
-
-```text
-LumixTimeoutError: req_acc timed out
-```
-
-The first thing to check is the connection sequence:
-
-- is the camera in Wi-Fi remote-control mode?
-- is the PC connected to the camera Wi-Fi network?
-- did you start the command promptly while the camera was accepting the initial connection?
-- is the expected host correct?
-
-A timeout at the initial `req_acc` stage does not by itself indicate a bug in the Python package.
-
-### 17.2 The setup tool receives `EOFError`
-
-`lumix_setup.py`, `lumix_optimize.py`, and `lumix_acquire.py start` require real terminal input at specific stages.
-
-Run them in a persistent interactive terminal such as PowerShell, a normal shell, or a terminal emulator that keeps stdin connected.
-
-Do not replace human ROI or experiment decisions with pre-programmed fake input merely to make the command finish.
-
-### 17.3 The acquisition tool appears to do nothing
-
-During a time series the process may be waiting silently for the next absolute deadline.
-
-Do not terminate it solely because no new text appears.
-
-After completion or interruption, use:
+Validate
 
 ```sh
-uv run python tools/lumix_acquire.py status my_study/experiment
+uv run python tools/lumix_offline.py validate my_study/experiment
 ```
 
-### 17.4 Camera settings do not match the manifest
-
-`lumix_acquire.py` verifies the camera before definitive series acquisition.
-
-If ISO, aperture, shutter, white balance, or RAW+JPEG mode do not match the experiment, the program stops instead of silently changing the experimental conditions.
-
-Correct the physical camera state deliberately, then decide whether to resume. Do not edit the manifest merely to make the error disappear.
-
-### 17.5 `analysis.csv` is missing
-
-The definitive experiment analysis file is generated by:
+Analyze
 
 ```sh
 uv run python tools/lumix_offline.py analyze my_study/experiment
 ```
 
-The optimization workspace has its own `analysis.csv` and `metrics.csv`. Those files describe exposure optimization, not the final experimental time series.
-
-### 17.6 Manifest reported as stale
-
-If local final RAW and sidecar artifacts are correct but the manifest reference or inventory index is stale, use:
-
-```sh
-uv run python tools/lumix_offline.py rebuild-manifest my_study/experiment
-```
-
-Do not manually reorder the inventory according to filenames.
-
-### 17.7 A time point is `MISSED`
-
-A `MISSED` slot is not necessarily a software failure.
-
-It means that the planned time passed and there is no capture provenance owning that slot.
-
-This can happen intentionally during an interrupted experiment. The missing observation remains visible rather than being replaced by a late capture.
-
-### 17.8 A capture outcome is uncertain
-
-Do not immediately rerun the same acquisition.
-
-Preserve the journal or pending provenance and use the recovery tools. The safest assumption is that the physical photograph may already exist.
-
-## 18. Practical rules for reproducible use
-
-The following rules summarize the behavior the software is designed to protect.
-
-1. Finish setup before optimizing exposure.
-2. Treat zoom, framing, and focus as fixed after setup.
-3. Choose ISO and aperture deliberately.
-4. Let the optimizer search only shutter speed.
-5. Use real RAW measurements to judge exposure.
-6. Keep optimization RAWs as part of the decision record.
-7. Use one definitive reference in the final sample plane.
-8. Treat `series_index` as the identity of each time point.
-9. Do not shift later time points to compensate for a missed one.
-10. Never blindly retry a physically uncertain capture.
-11. Retry download only when the camera media identity is already known.
-12. Do not delete `.pending.json` or capture journals simply to make a directory look clean.
-13. Validate an experiment before final analysis or archiving.
-14. Rebuild the manifest index only from validated local artifacts.
-15. Keep the original RAW files.
-
-## 19. What the current version does not do
-
-Version 0.2.0 deliberately keeps several decisions outside automatic control.
-
-It does not automatically choose ISO.
-
-It does not automatically choose aperture.
-
-It does not rank configurations with a universal image-quality score.
-
-It does not treat ordinary time-series frames as technical SNR replicas.
-
-It does not hide missed time points by moving the schedule.
-
-It does not guess ambiguous provenance from filenames or timestamps.
-
-A full X-Rite/Pantone color-calibration workflow is also outside the current active development scope. The experiment reference is acquired and preserved, but a later development phase will be needed for a complete calibrated color pipeline.
-
-## 20. Keepalive and long experiments
-
-Lumix G7 Vision includes a connection keepalive mechanism for long camera sessions.
-
-Short hardware tests confirmed that the keepalive worker becomes active, while the G7 itself was also observed to remain in its Wi-Fi connection state for more than 40 minutes after an initial connection even without continued application interaction.
-
-These are two different facts:
+The main downstream time-series table is
 
 ```text
-camera Wi-Fi state staying active      != proof of application keepalive
+my_study/experiment/analysis.csv
 ```
 
-The definitive keepalive test should therefore be performed during a real long laboratory acquisition:
+Use the [Expert Guide](EXPERT_GUIDE.md), rather than this User Guide, when you need the Python primitives, internal schemas, Panasonic protocol behavior, implementation details, or extension architecture.
 
-- open one camera session;
-- keep that same application session alive for the duration of the experiment;
-- verify that later camera reads and captures still work without a new connection;
-- inspect connection state and any keepalive diagnostics at the end.
-
-This is more meaningful than an artificial idle test because it exercises the system under the same waiting, capture, discovery, and download cycle used in practice.
-
-## 21. Where to go next
-
-For ordinary experimental operation, the four tools in this guide are the recommended interface.
-
-If you need to write your own Python workflow, the `lumix_g7` package also exposes camera control, acquisition, experiment, ROI, measurement, optimizer, recovery, and analysis components.
-
-Those programming interfaces are better treated separately from routine operation. The developer documentation should be used when the goal changes from "run an experiment" to "extend or integrate the software".
-
-For a new user, the best learning path is therefore:
-
-```text
-1. understand the physical setup
-2. complete one setup workspace
-3. watch the optimizer make decisions from real RAW files
-4. acquire a short time series
-5. inspect status and sidecars
-6. validate and analyze the experiment offline
-7. only then explore the Python API
-```
-
-The purpose of Lumix G7 Vision is not to hide the experimental process behind automation. It is to automate the parts that should be repeatable while keeping the scientific choices visible to the operator.

@@ -10,7 +10,7 @@ Pillow is imported only when the reader is called, so importing the analysis
 package does not require the optional image-reading dependency in advance.
 
 Author: Roberto Moscetti
-Version: 0.2.0
+Version: 0.2.1
 """
 
 from __future__ import annotations

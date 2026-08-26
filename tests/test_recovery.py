@@ -12,7 +12,7 @@ physical capture, and leaves ambiguous or unverifiable states untouched. Local
 RAW data and final sidecars are reused only after strict consistency checks.
 
 Author: Roberto Moscetti
-Version: 0.2.0
+Version: 0.2.1
 """
 
 import contextlib

@@ -1,6 +1,6 @@
 [project]
 name = "lumix-g7-vision"
-version = "0.2.0"
+version = "0.2.1"
 description = "Python toolkit for Panasonic Lumix DMC-G7 Wi-Fi control, structured acquisition, and RAW analysis"
 readme = "README.md"
 requires-python = ">=3.11"

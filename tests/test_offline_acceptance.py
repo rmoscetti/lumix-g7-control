@@ -13,7 +13,7 @@ recover and resume on the original frozen timeline, and the completed
 experiment must remain valid for offline analysis and manifest rebuilding.
 
 Author: Roberto Moscetti
-Version: 0.2.0
+Version: 0.2.1
 """
 
 import csv

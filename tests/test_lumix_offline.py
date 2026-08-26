@@ -12,7 +12,7 @@ processing, filesystem containment must be enforced, and failed analysis writes
 must preserve any previously valid output.
 
 Author: Roberto Moscetti
-Version: 0.2.0
+Version: 0.2.1
 """
 
 import csv

@@ -11,7 +11,7 @@ sharpness, metadata, and provenance. Additional RAWs are used only when a
 deliberate repeated-acquisition set is available for temporal SNR estimation.
 
 Author: Roberto Moscetti
-Version: 0.2.0
+Version: 0.2.1
 """
 
 from __future__ import annotations

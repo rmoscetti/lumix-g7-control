@@ -11,7 +11,7 @@ and the selected SAFE measurement is reused as the first member of any temporal
 SNR group rather than captured again.
 
 Author: Roberto Moscetti
-Version: 0.2.0
+Version: 0.2.1
 """
 
 from __future__ import annotations

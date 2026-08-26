@@ -10,7 +10,7 @@ This module contains geometry only. It performs no camera access and depends on
 no image-processing library.
 
 Author: Roberto Moscetti
-Version: 0.2.0
+Version: 0.2.1
 """
 
 from __future__ import annotations

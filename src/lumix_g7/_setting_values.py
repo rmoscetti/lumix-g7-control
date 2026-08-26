@@ -8,7 +8,7 @@ as ``1/125 s`` or ``2 s``. Keeping these conversions in one module prevents
 protocol details from leaking into the rest of the package.
 
 Author: Roberto Moscetti
-Version: 0.2.0
+Version: 0.2.1
 """
 
 from __future__ import annotations

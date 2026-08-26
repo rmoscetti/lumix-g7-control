@@ -16,7 +16,7 @@ under comparable acquisition conditions. It is not an MTF measurement and
 should not be interpreted as an absolute measure of photographic quality.
 
 Author: Roberto Moscetti
-Version: 0.2.0
+Version: 0.2.1
 """
 
 from __future__ import annotations

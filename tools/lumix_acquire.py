@@ -12,7 +12,7 @@ or reconcile durable provenance, but it never invents ownership, re-plans the
 timeline, or substitutes heuristic associations.
 
 Author: Roberto Moscetti
-Version: 0.2.0
+Version: 0.2.1
 """
 
 from __future__ import annotations
@@ -722,11 +722,15 @@ def run_start(
     validate_experiment(root)
 
     display("reference complete: remove X-Rite, place experimental samples, do not move camera/zoom, keep MF, do not refocus, do not change exposure/WB")
-    if not _confirm_yes_no(
-        "Are the experimental samples ready? [y/N]: ",
-        input_fn=prompt,
-        output_fn=display,
-    ):
+    try:
+        samples_confirmed = _confirm_yes_no(
+            "Are the experimental samples ready? [y/N]: ",
+            input_fn=prompt,
+            output_fn=display,
+        )
+    except EOFError as exc:
+        raise RuntimeError("series start aborted by operator") from exc
+    if not samples_confirmed:
         raise RuntimeError("series start aborted by operator")
 
     manifest = read_manifest(root)

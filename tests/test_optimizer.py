@@ -7,7 +7,7 @@ target-shutter search. Deterministic stubs and explicit state sequences are
 used throughout; no camera hardware or photographic simulator is involved.
 
 Author: Roberto Moscetti
-Version: 0.2.0
+Version: 0.2.1
 """
 
 import unittest

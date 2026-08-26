@@ -13,7 +13,7 @@ optional fields are either valid and explicit or absent rather than silently
 repaired.
 
 Author: Roberto Moscetti
-Version: 0.2.0
+Version: 0.2.1
 """
 
 import json

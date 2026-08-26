@@ -11,5 +11,5 @@ analysis extra is not installed. Individual analysis modules load their own
 dependencies only when those capabilities are actually requested.
 
 Author: Roberto Moscetti
-Version: 0.2.0
+Version: 0.2.1
 """

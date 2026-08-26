@@ -11,7 +11,7 @@ atomic, path containment must reject symlink escapes, and transient recovery
 artifacts must never be interpreted heuristically.
 
 Author: Roberto Moscetti
-Version: 0.2.0
+Version: 0.2.1
 """
 
 import json

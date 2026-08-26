@@ -14,7 +14,7 @@ quantities, the operator's control over ISO and aperture, conservative capture
 semantics, and reuse of the selected SAFE RAW as the first SNR frame.
 
 Author: Roberto Moscetti
-Version: 0.2.0
+Version: 0.2.1
 """
 
 import csv

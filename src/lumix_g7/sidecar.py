@@ -15,7 +15,7 @@ Path validation and atomic writes are enforced here because provenance must
 never overwrite the RAW it describes or leave a partially written JSON file.
 
 Author: Roberto Moscetti
-Version: 0.2.0
+Version: 0.2.1
 """
 
 from __future__ import annotations

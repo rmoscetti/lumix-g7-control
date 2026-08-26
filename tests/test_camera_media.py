@@ -11,7 +11,7 @@ focuses on the separate media client and on workflows that depend on camera
 media identity rather than on filename or listing-order assumptions.
 
 Author: Roberto Moscetti
-Version: 0.2.0
+Version: 0.2.1
 """
 
 from __future__ import annotations

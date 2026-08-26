@@ -45,7 +45,7 @@ SETUP  ->  OPTIMIZE  ->  ACQUIRE  ->  OFFLINE
 | Tool                      | Purpose                                                                     |
 | ------------------------- | --------------------------------------------------------------------------- |
 | `tools/lumix_setup.py`    | Define framing, white balance, focal length, and ROI.                       |
-| `tools/lumix_optimize.py` | Keep ISO/aperture manual, search for the best shutter speed using RAW data. |
+| `tools/lumix_optimize.py` | Keep ISO/aperture manual, search for a suitable shutter speed using RAW data. |
 | `tools/lumix_acquire.py`  | Capture a reference image and a time-series on a fixed timeline.            |
 | `tools/lumix_offline.py`  | Validate data, analyze results, or recover incomplete transfers.            |
 
@@ -87,7 +87,7 @@ The project separates metadata logically:
 - **`setup.json`** contains the physical setup (focal length, WB, ROI).
 - **`manifest.json`** contains the overall experiment plan (setup + exposure settings + timeline).
 - **Sidecar `.json` files** accompany every RAW and contain its specific provenance, including timestamps, requested acquisition settings, focal length, ROI, and series identity where applicable.
-- **CSV files** store metrics generated during the optimize phase (`optimize/analysis.csv`) and the final results after the experiment (`experiment/analysis.csv`).
+- **CSV files** store detailed optimization analysis (`optimize/analysis.csv`), compact optimization and temporal-SNR metrics (`optimize/metrics.csv`), and the final time-series results (`experiment/analysis.csv`).
 
 ## 5. Installation
 
@@ -99,7 +99,7 @@ To install the full environment from the source tree:
 uv sync --locked --all-extras
 ```
 
-*Note. In v0.2.0, the four operational scripts live in the `tools/` folder. Installing the wheel gives you the core `lumix_g7` Python library.*
+*Note. In the current 0.2.x series, the four operational scripts live in the `tools/` folder. Installing the wheel gives you the core `lumix_g7` Python library.*
 
 ## 6. Hardware preparation
 
@@ -172,29 +172,30 @@ The project includes more than **1,100 automated tests**, including tests that u
 
 **Currently supported:** Wi-Fi control, RAW+JPEG workflows, ROI, absolute time-series acquisition, exposure optimization via RAW analysis, and incomplete-transfer recovery.
 
-**Out of scope for v0.2.0:** Video workflows, live-view streaming, Bulb mode, automatic optimization of ISO or aperture, and other Panasonic models.
+**Out of scope for the current 0.2.x series:** Video workflows, live-view streaming, Bulb mode, automatic optimization of ISO or aperture, and other Panasonic models.
 
 ## 13. Documentation
 
-- [User Guide](docs/USER_GUIDE.md) provides step-by-step instructions, file flows, and Panasonic G7 reference tables.
-- A detailed Expert Guide is planned separately from the operator workflow.
+- [User Guide](docs/USER_GUIDE.md) explains how to conduct an experiment with the four operational tools, including parameters, file flows, recovery procedures, and Panasonic G7 reference tables.
+- [Expert Guide](docs/EXPERT_GUIDE.md) explains the package architecture, public Python API, Panasonic protocol behavior, provenance and recovery models, RAW analysis, testing strategy, and extension points.
 
-## 14. History (v0.1.0 to v0.2.0)
+## 14. History
 
-Version 0.1.0 started simply as `lumix-g7-control`, a basic library to test if a computer could reliably control the G7 over Wi-Fi.
-Version 0.2.0 transitions the project from a simple "remote control" to a full, traceable experimental acquisition system for computer vision data. Hence the new name: `lumix-g7-vision`.
+Version 0.1.0 started as `lumix-g7-control`, a small experimental library for testing reliable Wi-Fi control of the G7.
+
+Version 0.2.0 moved the project from simple remote control to a traceable experimental acquisition system for computer vision data. This transition also introduced the `lumix-g7-vision` name.
+
+Version 0.2.1 replaces textual READY gates with conservative y/n confirmations, makes operator-abort handling consistent, and adds the complete User Guide, Expert Guide, and dedicated guide artwork. The scientific capture, timeline, recovery, and RAW-analysis models remain unchanged.
 
 ## 15. Roadmap
 
 Future work, roughly ordered by implementation feasibility:
 
-1. **Detailed User Guide:** Expand the operational documentation with complete commands, parameter explanations, file flows, recovery procedures, and Panasonic G7 reference tables.
-2. **Detailed Expert Guide:** Document the package architecture, public API, protocol behavior, provenance model, RAW analysis, recovery logic, testing strategy, and extension points.
-3. **ROI Cropping:** Generate consistent derived image crops using the already-saved normalized ROI.
-4. **Object Detection:** Identify bounding boxes for items within the controlled framing, for example individual food samples.
-5. **Color Calibration:** Derive experiment-wide correction models from an X-Rite/Pantone reference target and apply them reproducibly to derived images while preserving the original RAW files.
-6. **Semantic Segmentation:** Add pixel-level classification of samples, including CNN-based approaches where appropriate.
-7. **Agentic Control:** Explore an AI-assisted control layer for experiment state, diagnostics, and safe operation, potentially as a separate Lumix G7 Vision AI project.
+1. **ROI Cropping:** Generate consistent derived image crops using the already-saved normalized ROI.
+2. **Object Detection:** Identify bounding boxes for items within the controlled framing, for example individual food samples.
+3. **Color Calibration:** Derive experiment-wide correction models from an X-Rite/Pantone reference target and apply them reproducibly to derived images while preserving the original RAW files.
+4. **Semantic Segmentation:** Add pixel-level classification of samples, including CNN-based approaches where appropriate.
+5. **Agentic Control:** Explore an AI-assisted control layer for experiment state, diagnostics, and safe operation, potentially as a separate Lumix G7 Vision AI project.
 
 ## 16. License
 
