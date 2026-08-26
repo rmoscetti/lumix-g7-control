@@ -5010,59 +5010,362 @@ class RunStartTests(unittest.TestCase):
         cam.get_current_menu = lambda: MenuInfo('curmenu', None, None, None, (item,), '', dt.datetime.now(dt.timezone.utc))
         return cam
 
-    def test_AA_no_reference_abort(self):
-        cam = self._wb_cam()
-        with mock.patch.object(lumix_acquire, "load_raw_frame", return_value=_FakeRawFrame()):
-            with self.assertRaises(RuntimeError) as cm:
-                run_start(cam, root=self.root, acquisition_minutes=1, step_minutes=1, start_delay_minutes=0, prompt=lambda _: "no", display=lambda _: None, settle_seconds=0)
-            self.assertIn("reference", str(cm.exception).lower())
-            self.assertEqual(cam.calls["capture"], 0)
-            self.assertIsNone(read_manifest(self.root)["series_plan"]["planned_start"])
+    def _new_root(self, name):
+        root = Path(self.tmp.name) / name
+        create_experiment(root, acquisition=ACQUISITION)
+        return root
 
-    def test_AB_reference_ready(self):
-        cam = self._wb_cam()
+    def _register_reference(self, root):
+        camera = self._wb_cam()
+        with mock.patch.object(
+            lumix_acquire, "load_raw_frame", return_value=_FakeRawFrame()
+        ):
+            destination = acquire_reference(camera, root=root, settle_seconds=0)
+        self.assertEqual(camera.calls["capture"], 1)
+        return destination
+
+    def _assert_unplanned(self, root):
+        self.assertEqual(
+            read_manifest(root)["series_plan"],
+            {
+                "interval_seconds": None,
+                "requested_count": None,
+                "planned_start": None,
+            },
+        )
+
+    def test_reference_y_yes_and_normalized_input_capture_once(self):
+        for index, answer in enumerate(("y", "  YES  ")):
+            with self.subTest(answer=answer):
+                root = self._new_root(f"reference-yes-{index}")
+                camera = self._wb_cam()
+                prompts = iter([answer, "n"])
+                asked = []
+
+                def prompt(question):
+                    asked.append(question)
+                    return next(prompts)
+
+                with mock.patch.object(
+                    lumix_acquire, "load_raw_frame", return_value=_FakeRawFrame()
+                ), mock.patch.object(
+                    lumix_acquire,
+                    "validate_experiment",
+                    return_value=read_manifest(root),
+                ), mock.patch.object(
+                    lumix_acquire,
+                    "acquire_reference",
+                    wraps=lumix_acquire.acquire_reference,
+                ) as reference_capture:
+                    with self.assertRaises(RuntimeError) as raised:
+                        run_start(
+                            camera,
+                            root=root,
+                            acquisition_minutes=1,
+                            step_minutes=1,
+                            prompt=prompt,
+                            display=lambda _: None,
+                            settle_seconds=0,
+                        )
+                self.assertEqual(
+                    str(raised.exception), "series start aborted by operator"
+                )
+                reference_capture.assert_called_once()
+                self.assertEqual(camera.calls["capture"], 1)
+                self.assertEqual(
+                    asked,
+                    [
+                        "Is the reference target ready for capture? [y/N]: ",
+                        "Are the experimental samples ready? [y/N]: ",
+                    ],
+                )
+
+    def test_reference_n_no_and_empty_abort_exactly_without_capture(self):
+        for index, answer in enumerate(("n", "no", "")):
+            with self.subTest(answer=answer):
+                root = self._new_root(f"reference-no-{index}")
+                camera = self._wb_cam()
+                with mock.patch.object(
+                    lumix_acquire, "acquire_reference"
+                ) as reference_capture:
+                    with self.assertRaises(RuntimeError) as raised:
+                        run_start(
+                            camera,
+                            root=root,
+                            acquisition_minutes=1,
+                            step_minutes=1,
+                            prompt=lambda _: answer,
+                            display=lambda _: None,
+                            settle_seconds=0,
+                        )
+                self.assertEqual(
+                    str(raised.exception),
+                    "reference acquisition aborted by operator",
+                )
+                reference_capture.assert_not_called()
+                self.assertEqual(camera.calls["capture"], 0)
+                self.assertIsNone(read_manifest(root)["reference"])
+                self._assert_unplanned(root)
+
+    def test_invalid_reference_answer_reprompts_before_capture(self):
+        root = self._new_root("reference-invalid-no")
+        camera = self._wb_cam()
+        answers = iter(["later", "n"])
+        outputs = []
+        with mock.patch.object(lumix_acquire, "acquire_reference") as reference_capture:
+            def prompt(question):
+                reference_capture.assert_not_called()
+                self.assertEqual(
+                    question, "Is the reference target ready for capture? [y/N]: "
+                )
+                return next(answers)
+
+            with self.assertRaises(RuntimeError) as raised:
+                run_start(
+                    camera,
+                    root=root,
+                    acquisition_minutes=1,
+                    step_minutes=1,
+                    prompt=prompt,
+                    display=outputs.append,
+                    settle_seconds=0,
+                )
+        self.assertEqual(
+            str(raised.exception), "reference acquisition aborted by operator"
+        )
+        self.assertIn("Please answer y or n.", outputs)
+        reference_capture.assert_not_called()
+        self.assertEqual(camera.calls["capture"], 0)
+
+    def test_invalid_reference_answer_then_y_captures_once(self):
+        root = self._new_root("reference-invalid-yes")
+        camera = self._wb_cam()
+        answers = iter(["later", "y", "n"])
+        outputs = []
+        reference_answers = {0, 1}
+        prompt_count = {"value": 0}
+
+        def prompt(question):
+            if prompt_count["value"] in reference_answers:
+                self.assertEqual(camera.calls["capture"], 0)
+            prompt_count["value"] += 1
+            return next(answers)
+
+        with mock.patch.object(
+            lumix_acquire, "load_raw_frame", return_value=_FakeRawFrame()
+        ), mock.patch.object(
+            lumix_acquire, "validate_experiment", return_value=read_manifest(root)
+        ), mock.patch.object(
+            lumix_acquire,
+            "acquire_reference",
+            wraps=lumix_acquire.acquire_reference,
+        ) as reference_capture:
+            with self.assertRaises(RuntimeError) as raised:
+                run_start(
+                    camera,
+                    root=root,
+                    acquisition_minutes=1,
+                    step_minutes=1,
+                    prompt=prompt,
+                    display=outputs.append,
+                    settle_seconds=0,
+                )
+        self.assertEqual(str(raised.exception), "series start aborted by operator")
+        self.assertIn("Please answer y or n.", outputs)
+        reference_capture.assert_called_once()
+        self.assertEqual(camera.calls["capture"], 1)
+
+    def test_reference_eof_aborts_exactly_without_capture(self):
+        camera = self._wb_cam()
+        with mock.patch.object(lumix_acquire, "acquire_reference") as reference_capture:
+            with self.assertRaises(RuntimeError) as raised:
+                run_start(
+                    camera,
+                    root=self.root,
+                    acquisition_minutes=1,
+                    step_minutes=1,
+                    prompt=mock.Mock(side_effect=EOFError),
+                    display=lambda _: None,
+                    settle_seconds=0,
+                )
+        self.assertEqual(
+            str(raised.exception), "reference acquisition aborted by operator"
+        )
+        reference_capture.assert_not_called()
+        self.assertEqual(camera.calls["capture"], 0)
+
+    def test_existing_reference_skips_reference_prompt_and_capture(self):
+        destination = self._register_reference(self.root)
+        camera = self._wb_cam()
+        asked = []
+
+        def prompt(question):
+            asked.append(question)
+            return "n"
+
+        with mock.patch.object(
+            lumix_acquire, "validate_experiment", return_value=read_manifest(self.root)
+        ), mock.patch.object(lumix_acquire, "acquire_reference") as reference_capture:
+            with self.assertRaises(RuntimeError) as raised:
+                run_start(
+                    camera,
+                    root=self.root,
+                    acquisition_minutes=1,
+                    step_minutes=1,
+                    prompt=prompt,
+                    display=lambda _: None,
+                    settle_seconds=0,
+                )
+        self.assertEqual(str(raised.exception), "series start aborted by operator")
+        self.assertEqual(
+            asked, ["Are the experimental samples ready? [y/N]: "]
+        )
+        reference_capture.assert_not_called()
+        self.assertEqual(camera.calls["capture"], 0)
+        self.assertEqual(read_manifest(self.root)["reference"], f"reference/{destination.name}")
+
+    def test_samples_y_yes_and_normalized_input_permit_progress(self):
+        for index, answer in enumerate(("y", "  YES  ")):
+            with self.subTest(answer=answer):
+                root = self._new_root(f"samples-yes-{index}")
+                self._register_reference(root)
+                camera = self._wb_cam()
+                clock = MutableClock(T0)
+                asked = []
+
+                def prompt(question):
+                    asked.append(question)
+                    return answer
+
+                with mock.patch.object(
+                    lumix_acquire, "load_raw_frame", return_value=_FakeRawFrame()
+                ), mock.patch.object(
+                    lumix_acquire,
+                    "validate_experiment",
+                    return_value=read_manifest(root),
+                ), mock.patch.object(
+                    lumix_acquire, "_now", return_value=T0
+                ), mock.patch(
+                    "lumix_g7.experiment._now", return_value=T0
+                ):
+                    result = run_start(
+                        camera,
+                        root=root,
+                        acquisition_minutes=1,
+                        step_minutes=1,
+                        prompt=prompt,
+                        display=lambda _: None,
+                        settle_seconds=0,
+                        clock=clock,
+                        sleep=clock.sleep,
+                    )
+                self.assertIsNotNone(result)
+                self.assertEqual(camera.calls["capture"], 2)
+                self.assertEqual(
+                    asked, ["Are the experimental samples ready? [y/N]: "]
+                )
+                self.assertEqual(
+                    sorted(
+                        read_raw_sidecar(path)["series_index"]
+                        for path in (root / "series").glob("*.json")
+                    ),
+                    [0, 1],
+                )
+
+    def test_samples_n_no_and_empty_abort_preserving_reference(self):
+        for index, answer in enumerate(("n", "no", "")):
+            with self.subTest(answer=answer):
+                root = self._new_root(f"samples-no-{index}")
+                destination = self._register_reference(root)
+                registered = read_manifest(root)["reference"]
+                camera = self._wb_cam()
+                with mock.patch.object(
+                    lumix_acquire, "validate_experiment", return_value=read_manifest(root)
+                ), mock.patch.object(lumix_acquire, "plan_series") as plan:
+                    with self.assertRaises(RuntimeError) as raised:
+                        run_start(
+                            camera,
+                            root=root,
+                            acquisition_minutes=1,
+                            step_minutes=1,
+                            prompt=lambda _: answer,
+                            display=lambda _: None,
+                            settle_seconds=0,
+                        )
+                self.assertEqual(
+                    str(raised.exception), "series start aborted by operator"
+                )
+                self.assertEqual(registered, f"reference/{destination.name}")
+                self.assertEqual(read_manifest(root)["reference"], registered)
+                self._assert_unplanned(root)
+                plan.assert_not_called()
+                self.assertEqual(camera.calls["capture"], 0)
+                self.assertEqual(list((root / "series").iterdir()), [])
+
+    def test_invalid_samples_answer_does_not_plan_before_later_no(self):
+        root = self._new_root("samples-invalid-no")
+        self._register_reference(root)
+        camera = self._wb_cam()
+        answers = iter(["later", "n"])
+        outputs = []
+        with mock.patch.object(
+            lumix_acquire, "validate_experiment", return_value=read_manifest(root)
+        ), mock.patch.object(lumix_acquire, "plan_series") as plan:
+            def prompt(question):
+                plan.assert_not_called()
+                self.assertEqual(
+                    question, "Are the experimental samples ready? [y/N]: "
+                )
+                return next(answers)
+
+            with self.assertRaises(RuntimeError) as raised:
+                run_start(
+                    camera,
+                    root=root,
+                    acquisition_minutes=1,
+                    step_minutes=1,
+                    prompt=prompt,
+                    display=outputs.append,
+                    settle_seconds=0,
+                )
+        self.assertEqual(str(raised.exception), "series start aborted by operator")
+        self.assertIn("Please answer y or n.", outputs)
+        plan.assert_not_called()
+        self.assertEqual(camera.calls["capture"], 0)
+
+    def test_invalid_samples_answer_then_y_plans_once(self):
+        root = self._new_root("samples-invalid-yes")
+        self._register_reference(root)
+        camera = self._wb_cam()
         clock = MutableClock(T0)
-        with mock.patch.object(lumix_acquire, "load_raw_frame", return_value=_FakeRawFrame()), mock.patch.object(lumix_acquire, "validate_experiment", return_value=read_manifest(self.root)), mock.patch.object(lumix_acquire, "_now", return_value=T0), mock.patch("lumix_g7.experiment._now", return_value=T0):
-            # need to provide both prompts
-            prompts = iter(["REFERENCE READY", "SAMPLES READY"])
-            def prompt(msg):
-                return next(prompts)
-            # Use small durations
-            # Need to handle clock for zero delay
-            result = run_start(cam, root=self.root, acquisition_minutes=1, step_minutes=1, start_delay_minutes=0, prompt=prompt, display=lambda _: None, settle_seconds=0, clock=clock, sleep=clock.sleep)
-            self.assertIsNotNone(result)
-            self.assertEqual(cam.calls["capture"], 3)  # 1 ref + 2 series (count 2)
-
-    def test_AC_samples_abort(self):
-        cam = self._wb_cam()
-        with mock.patch.object(lumix_acquire, "load_raw_frame", return_value=_FakeRawFrame()), mock.patch.object(lumix_acquire, "validate_experiment", return_value=read_manifest(self.root)):
-            prompts = iter(["REFERENCE READY", "no"])
-            def prompt(msg):
-                return next(prompts)
-            with self.assertRaises(RuntimeError) as cm:
-                run_start(cam, root=self.root, acquisition_minutes=1, step_minutes=1, start_delay_minutes=0, prompt=prompt, display=lambda _: None, settle_seconds=0)
-            self.assertIn("aborted", str(cm.exception).lower())
-            self.assertIsNotNone(read_manifest(self.root)["reference"])
-            self.assertIsNone(read_manifest(self.root)["series_plan"]["planned_start"])
-            # series empty
-            self.assertEqual(len(list((self.root / "series").iterdir())), 0)
-
-    def test_AD_existing_reference_reuse(self):
-        cam = self._wb_cam()
-        with mock.patch.object(lumix_acquire, "load_raw_frame", return_value=_FakeRawFrame()):
-            dest = acquire_reference(cam, root=self.root, settle_seconds=0)
-        cam2 = self._wb_cam()
-        clock = MutableClock(T0)
-        with mock.patch.object(lumix_acquire, "load_raw_frame", return_value=_FakeRawFrame()), mock.patch.object(lumix_acquire, "validate_experiment", return_value=read_manifest(self.root)), mock.patch.object(lumix_acquire, "_now", return_value=T0), mock.patch("lumix_g7.experiment._now", return_value=T0):
-            prompts = iter(["SAMPLES READY"])
-            def prompt(msg):
-                # first prompt after preflight should be SAMPLES READY, not REFERENCE READY
-                # Our run_start will check existing_reference is not None, so it won't ask for REFERENCE READY
-                if "REFERENCE" in msg:
-                    self.fail("should not ask REFERENCE READY")
-                return next(prompts)
-            result = run_start(cam2, root=self.root, acquisition_minutes=1, step_minutes=1, start_delay_minutes=0, prompt=prompt, display=lambda _: None, settle_seconds=0, clock=clock, sleep=clock.sleep)
-            self.assertEqual(cam2.calls["capture"], 2)  # only series, no ref
+        answers = iter(["later", "y"])
+        outputs = []
+        with mock.patch.object(
+            lumix_acquire, "load_raw_frame", return_value=_FakeRawFrame()
+        ), mock.patch.object(
+            lumix_acquire, "validate_experiment", return_value=read_manifest(root)
+        ), mock.patch.object(
+            lumix_acquire, "_now", return_value=T0
+        ), mock.patch(
+            "lumix_g7.experiment._now", return_value=T0
+        ), mock.patch.object(
+            lumix_acquire, "plan_series", wraps=lumix_acquire.plan_series
+        ) as plan:
+            result = run_start(
+                camera,
+                root=root,
+                acquisition_minutes=1,
+                step_minutes=1,
+                prompt=lambda _: next(answers),
+                display=outputs.append,
+                settle_seconds=0,
+                clock=clock,
+                sleep=clock.sleep,
+            )
+        self.assertIsNotNone(result)
+        self.assertIn("Please answer y or n.", outputs)
+        plan.assert_called_once()
+        self.assertEqual(camera.calls["capture"], 2)
 
     def test_zero_delay_captures_slot0(self):
         cam = AcquireCamera()
@@ -5083,7 +5386,7 @@ class RunStartTests(unittest.TestCase):
         cam2.get_current_menu = lambda: MenuInfo('curmenu', None, None, None, (item,), '', dt.datetime.now(dt.timezone.utc))
         clock = MutableClock(T0)
         with mock.patch.object(lumix_acquire, "load_raw_frame", return_value=_FakeRawFrame()), mock.patch.object(lumix_acquire, "validate_experiment", return_value=read_manifest(root2)), mock.patch.object(lumix_acquire, "_now", return_value=T0), mock.patch("lumix_g7.experiment._now", return_value=T0):
-            prompts = iter(["REFERENCE READY", "SAMPLES READY"])
+            prompts = iter(["y", "y"])
             result = run_start(cam2, root=root2, acquisition_minutes=1, step_minutes=1, start_delay_minutes=0, prompt=lambda _: next(prompts), display=lambda _: None, settle_seconds=0, clock=clock, sleep=clock.sleep)
             # Should have 1 ref + 2 series
             self.assertEqual(len(list((root2 / "series").glob("*.RW2"))), 2)
@@ -5187,7 +5490,7 @@ class AcqAFix1BoundaryTests(unittest.TestCase):
             metadata = _Stub(iso_speed=320, shutter_speed=0.00025, aperture=8.0, focal_length_mm=18.0, visible_width=RAW_VISIBLE_WIDTH, visible_height=RAW_VISIBLE_HEIGHT)
         cam = AcquireCamera()
         with mock.patch.object(lumix_acquire, "load_raw_frame", return_value=_FakeRawFrame()), mock.patch.object(lumix_g7_experiment, "_load_raw_frame_for_validation", return_value=ValidationFrame()), mock.patch.object(lumix_acquire, "plan_series", side_effect=RuntimeError("validated")):
-            prompts = iter(["REFERENCE READY", "SAMPLES READY"])
+            prompts = iter(["y", "y"])
             with mock.patch.object(lumix_acquire, "_now", return_value=T0), mock.patch.object(lumix_g7_experiment, "_now", return_value=T0):
                 with self.assertRaisesRegex(RuntimeError, "validated"):
                     run_start(cam, root=self.root, acquisition_minutes=1, step_minutes=1, prompt=lambda _: next(prompts), display=lambda _: None, settle_seconds=0, clock=MutableClock(T0), sleep=lambda _: None)
@@ -5198,7 +5501,7 @@ class AcqAFix1BoundaryTests(unittest.TestCase):
         sentinel = RuntimeError("validation failed")
         with mock.patch.object(lumix_acquire, "load_raw_frame", return_value=_FakeRawFrame()), mock.patch.object(lumix_acquire, "validate_experiment", side_effect=sentinel), mock.patch.object(lumix_acquire, "verify_camera_experiment_settings", wraps=lumix_acquire.verify_camera_experiment_settings) as verify, mock.patch.object(lumix_acquire, "plan_series") as plan, mock.patch.object(lumix_acquire, "acquire_series_slot") as slot, mock.patch.object(lumix_acquire, "run_series") as series:
             with self.assertRaisesRegex(RuntimeError, "validation failed"):
-                run_start(cam, root=self.root, acquisition_minutes=1, step_minutes=1, prompt=lambda _: "REFERENCE READY", display=lambda _: None, settle_seconds=0)
+                run_start(cam, root=self.root, acquisition_minutes=1, step_minutes=1, prompt=lambda _: "y", display=lambda _: None, settle_seconds=0)
         self.assertIsNotNone(read_manifest(self.root)["reference"])
         self.assertEqual(verify.call_count, 1)
         plan.assert_not_called(); slot.assert_not_called(); series.assert_not_called()
@@ -5208,7 +5511,7 @@ class AcqAFix1BoundaryTests(unittest.TestCase):
         planned = read_manifest(self.root)
         planned["series_plan"] = {"interval_seconds": 60, "requested_count": 1, "planned_start": T0.isoformat()}
         with mock.patch.object(lumix_acquire, "acquire_reference", side_effect=lambda *a, **k: events.append("reference") or self.root / "reference" / "x.RW2"), mock.patch.object(lumix_acquire, "validate_experiment", side_effect=lambda root: events.append("validate")), mock.patch.object(lumix_acquire, "verify_camera_experiment_settings", side_effect=lambda *a: events.append("verify")), mock.patch.object(lumix_acquire, "plan_series", side_effect=lambda *a, **k: events.append("plan") or planned), mock.patch.object(lumix_acquire, "wait_until_planned_time", side_effect=lambda *a, **k: events.append("wait")), mock.patch.object(lumix_acquire, "acquire_series_slot", side_effect=lambda *a, **k: events.append("slot")), mock.patch.object(lumix_acquire, "run_series", side_effect=lambda *a, **k: events.append("series")):
-            run_start(AcquireCamera(), root=self.root, acquisition_minutes=1, step_minutes=1, prompt=lambda _: "REFERENCE READY" if "REFERENCE" in _ else "SAMPLES READY", display=lambda _: None)
+            run_start(AcquireCamera(), root=self.root, acquisition_minutes=1, step_minutes=1, prompt=lambda _: "y", display=lambda _: None)
         self.assertEqual(events, ["reference", "validate", "verify", "plan", "wait", "slot", "series"])
 
         root = Path(self.tmp.name) / "verify-failure"
@@ -5217,7 +5520,7 @@ class AcqAFix1BoundaryTests(unittest.TestCase):
         original = lumix_acquire.verify_camera_experiment_settings
         with mock.patch.object(lumix_acquire, "load_raw_frame", return_value=_FakeRawFrame()), mock.patch.object(lumix_acquire, "validate_experiment", return_value=read_manifest(root)), mock.patch.object(lumix_acquire, "verify_camera_experiment_settings", side_effect=[original(cam, read_manifest(root)), RuntimeError("changed")]) as verify, mock.patch.object(lumix_acquire, "plan_series") as plan:
             with self.assertRaisesRegex(RuntimeError, "changed"):
-                run_start(cam, root=root, acquisition_minutes=1, step_minutes=1, prompt=lambda _: "REFERENCE READY" if "REFERENCE" in _ else "SAMPLES READY", display=lambda _: None, settle_seconds=0)
+                run_start(cam, root=root, acquisition_minutes=1, step_minutes=1, prompt=lambda _: "y", display=lambda _: None, settle_seconds=0)
         self.assertEqual(verify.call_count, 2)
         self.assertIsNotNone(read_manifest(root)["reference"])
         self.assertIsNone(read_manifest(root)["series_plan"]["planned_start"])
@@ -5227,20 +5530,20 @@ class AcqAFix1BoundaryTests(unittest.TestCase):
         cam = AcquireCamera()
         clock = MutableClock(T0)
         with mock.patch.object(lumix_acquire, "load_raw_frame", return_value=_FakeRawFrame()), mock.patch.object(lumix_acquire, "validate_experiment", return_value=read_manifest(self.root)), mock.patch.object(lumix_acquire, "_now", return_value=T0), mock.patch.object(lumix_g7_experiment, "_now", return_value=T0):
-            prompts = iter(["REFERENCE READY", "SAMPLES READY"])
+            prompts = iter(["y", "y"])
             with self.assertRaises(Exception):
                 run_start(cam, root=self.root, acquisition_minutes=1, step_minutes=0.6, prompt=lambda _: next(prompts), display=lambda _: None, settle_seconds=0, clock=clock, sleep=clock.sleep)
             self.assertIsNotNone(read_manifest(self.root)["reference"])
             self.assertTrue(self._unplanned())
-            prompts = iter(["SAMPLES READY"])
-            run_start(cam, root=self.root, acquisition_minutes=1, step_minutes=1, prompt=lambda message: self.fail("reference prompt repeated") if "REFERENCE" in message else next(prompts), display=lambda _: None, settle_seconds=0, clock=clock, sleep=clock.sleep)
+            prompts = iter(["y"])
+            run_start(cam, root=self.root, acquisition_minutes=1, step_minutes=1, prompt=lambda message: self.fail("reference prompt repeated") if message == "Is the reference target ready for capture? [y/N]: " else next(prompts), display=lambda _: None, settle_seconds=0, clock=clock, sleep=clock.sleep)
         self.assertEqual(cam.calls["capture"], 3)
 
     def test_positive_delay_and_slot_zero_failures(self):
         cam = AcquireCamera()
         clock = MutableClock(T0)
         with mock.patch.object(lumix_acquire, "load_raw_frame", return_value=_FakeRawFrame()), mock.patch.object(lumix_acquire, "validate_experiment", return_value=read_manifest(self.root)), mock.patch.object(lumix_acquire, "_now", return_value=T0), mock.patch.object(lumix_g7_experiment, "_now", return_value=T0):
-            prompts = iter(["REFERENCE READY", "SAMPLES READY"])
+            prompts = iter(["y", "y"])
             run_start(cam, root=self.root, acquisition_minutes=1, step_minutes=1, start_delay_minutes=1, prompt=lambda _: next(prompts), display=lambda _: None, settle_seconds=0, clock=clock, sleep=clock.sleep)
         self.assertEqual(clock.sleep_calls, [60.0, 60.0])
         self.assertEqual(sorted(read_raw_sidecar(p)["series_index"] for p in (self.root / "series").glob("*.json")), [0, 1])
@@ -5253,7 +5556,7 @@ class AcqAFix1BoundaryTests(unittest.TestCase):
             slot_patch = mock.patch.object(lumix_acquire, "acquire_series_slot", side_effect=failure if target == "acquire_series_slot" else None)
             with mock.patch.object(lumix_acquire, "acquire_reference", return_value=root / "reference" / "x.RW2"), mock.patch.object(lumix_acquire, "validate_experiment"), mock.patch.object(lumix_acquire, "verify_camera_experiment_settings"), mock.patch.object(lumix_acquire, "plan_series", return_value={**read_manifest(root), "series_plan": {"interval_seconds": 60, "requested_count": 1, "planned_start": T0.isoformat()}}), wait_patch, slot_patch as slot, mock.patch.object(lumix_acquire, "run_series") as series:
                 with self.assertRaisesRegex(RuntimeError, "failed"):
-                    run_start(AcquireCamera(), root=root, acquisition_minutes=1, step_minutes=1, prompt=lambda _: "REFERENCE READY" if "REFERENCE" in _ else "SAMPLES READY", display=lambda _: None)
+                    run_start(AcquireCamera(), root=root, acquisition_minutes=1, step_minutes=1, prompt=lambda _: "y", display=lambda _: None)
             if target == "wait_until_planned_time":
                 slot.assert_not_called()
             else:

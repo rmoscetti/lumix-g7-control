@@ -72,7 +72,7 @@ class OfflineAcceptanceTests(unittest.TestCase):
             Image.new("RGB", (100, 80), color="blue").save(jpg, format="JPEG")
             return FocalLengthMeasurement(focal_length_mm=focal, item_id="1000001", local_path=jpg)
         # Operator confirmation and ROI selection remain part of the real setup flow.
-        inputs = iter(["READY", "0 0 50 40", "y"])
+        inputs = iter(["y", "0 0 50 40", "y"])
         def fake_input(prompt=""):
             return next(inputs)
         # The camera object is present only to satisfy the public setup interface.
@@ -195,7 +195,7 @@ class OfflineAcceptanceTests(unittest.TestCase):
             # Freezing the planning clock makes the absolute series timeline deterministic.
             with mock.patch("lumix_g7.experiment._now", return_value=T0):
                 # Operator readiness prompts remain in the real acquisition workflow.
-                prompts = iter(["REFERENCE READY", "SAMPLES READY"])
+                prompts = iter(["y", "y"])
                 def fake_prompt(msg=""):
                     try:
                         return next(prompts)

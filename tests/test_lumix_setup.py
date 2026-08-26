@@ -1363,17 +1363,105 @@ class RunSetupOperatorTests(unittest.TestCase):
     def _make_cam(self):
         return mock.MagicMock()
 
-    def test_abort_if_not_ready(self):
+    def _fake_acquire(self, camera, workspace, white_balance_kelvin, **kwargs):
+        jpg = workspace / SETUP_JPEG_FILENAME
+        _make_jpeg(jpg, w=100, h=80)
+        from types import SimpleNamespace
+        return SimpleNamespace(focal_length_mm=20.0, item_id="901", local_path=jpg)
+
+    def test_ready_y_yes_and_normalized_input_proceed(self):
+        import lumix_setup
+        for readiness in ("y", "yes", "  YES  "):
+            with self.subTest(readiness=readiness), tempfile.TemporaryDirectory() as tmp:
+                ws = Path(tmp) / "ws"
+                inputs = iter([readiness, "10 5 60 40", "y"])
+                with mock.patch.object(
+                    lumix_setup, "acquire_setup_jpeg", side_effect=self._fake_acquire
+                ) as acquire:
+                    payload = run_setup(
+                        self._make_cam(),
+                        ws,
+                        white_balance_kelvin=5000,
+                        input_fn=lambda _: next(inputs),
+                        output_fn=lambda _: None,
+                    )
+                acquire.assert_called_once()
+                self.assertEqual(payload["roi"]["left"], 10)
+
+    def test_ready_n_no_and_empty_abort_exactly(self):
+        import lumix_setup
+        for readiness in ("n", "no", ""):
+            with self.subTest(readiness=readiness), tempfile.TemporaryDirectory() as tmp:
+                ws = Path(tmp) / "ws"
+                with mock.patch.object(lumix_setup, "acquire_setup_jpeg") as acquire:
+                    with self.assertRaises(RuntimeError) as raised:
+                        run_setup(
+                            self._make_cam(),
+                            ws,
+                            white_balance_kelvin=5000,
+                            input_fn=lambda _: readiness,
+                            output_fn=lambda _: None,
+                        )
+                self.assertEqual(str(raised.exception), "setup aborted by operator")
+                acquire.assert_not_called()
+                self.assertFalse((ws / SETUP_JPEG_FILENAME).exists())
+
+    def test_invalid_ready_answer_reprompts_without_acquiring(self):
+        import lumix_setup
+        with tempfile.TemporaryDirectory() as tmp:
+            outputs = []
+            answers = iter(["later", "n"])
+            with mock.patch.object(lumix_setup, "acquire_setup_jpeg") as acquire:
+                def input_fn(prompt):
+                    acquire.assert_not_called()
+                    return next(answers)
+
+                with self.assertRaises(RuntimeError) as raised:
+                    run_setup(
+                        self._make_cam(),
+                        Path(tmp) / "ws",
+                        white_balance_kelvin=5000,
+                        input_fn=input_fn,
+                        output_fn=outputs.append,
+                    )
+            self.assertEqual(str(raised.exception), "setup aborted by operator")
+            self.assertIn("Please answer y or n.", outputs)
+            acquire.assert_not_called()
+
+    def test_invalid_ready_answer_then_y_acquires_once(self):
         import lumix_setup
         with tempfile.TemporaryDirectory() as tmp:
             ws = Path(tmp) / "ws"
-            cam = self._make_cam()
-            with mock.patch.object(lumix_setup, "acquire_setup_jpeg") as m_acq:
-                with self.assertRaises(RuntimeError) as cm:
-                    run_setup(cam, ws, white_balance_kelvin=5000, input_fn=lambda _: "no", output_fn=lambda _: None)
-                self.assertIn("aborted", str(cm.exception).lower())
-                m_acq.assert_not_called()
-                self.assertFalse((ws / SETUP_JPEG_FILENAME).exists())
+            outputs = []
+            answers = iter(["invalid", "y", "10 5 60 40", "y"])
+            with mock.patch.object(
+                lumix_setup, "acquire_setup_jpeg", side_effect=self._fake_acquire
+            ) as acquire:
+                payload = run_setup(
+                    self._make_cam(),
+                    ws,
+                    white_balance_kelvin=5000,
+                    input_fn=lambda _: next(answers),
+                    output_fn=outputs.append,
+                )
+            self.assertEqual(payload["roi"]["left"], 10)
+            self.assertIn("Please answer y or n.", outputs)
+            acquire.assert_called_once()
+
+    def test_ready_eof_aborts_exactly_without_acquiring(self):
+        import lumix_setup
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(lumix_setup, "acquire_setup_jpeg") as acquire:
+                with self.assertRaises(RuntimeError) as raised:
+                    run_setup(
+                        self._make_cam(),
+                        Path(tmp) / "ws",
+                        white_balance_kelvin=5000,
+                        input_fn=mock.Mock(side_effect=EOFError),
+                        output_fn=lambda _: None,
+                    )
+            self.assertEqual(str(raised.exception), "setup aborted by operator")
+            acquire.assert_not_called()
 
     def test_ready_valid_roi(self):
         import lumix_setup
@@ -1382,13 +1470,13 @@ class RunSetupOperatorTests(unittest.TestCase):
             # need real JPEG for finalize to succeed; we will patch acquire to create one
             def fake_acquire(camera, workspace, white_balance_kelvin, **kw):
                 # prepare workspace already done by run_setup's acquire (which calls prepare)
-                # Here our fake is called after READY, workspace already prepared
+                # Here our fake is called after readiness confirmation.
                 jpg = workspace / SETUP_JPEG_FILENAME
                 # create JPEG with correct dimensions
                 _make_jpeg(jpg, w=100, h=80)
                 from types import SimpleNamespace
                 return SimpleNamespace(focal_length_mm=20.0, item_id="901", local_path=jpg)
-            inputs = iter(["READY", "10 5 60 40", "y"])
+            inputs = iter(["y", "10 5 60 40", "y"])
             def inp(prompt):
                 return next(inputs)
             outputs = []
@@ -1413,7 +1501,7 @@ class RunSetupOperatorTests(unittest.TestCase):
                 from types import SimpleNamespace
                 return SimpleNamespace(focal_length_mm=20.0, item_id="901", local_path=jpg)
             # Malformed operator input is rejected without aborting the ROI selection loop.
-            inputs = iter(["READY", "10 5 60", "10 5 60 40", "y"])
+            inputs = iter(["y", "10 5 60", "10 5 60 40", "y"])
             cam = self._make_cam()
             with mock.patch.object(lumix_setup, "acquire_setup_jpeg", side_effect=fake_acquire):
                 payload = run_setup(cam, ws, white_balance_kelvin=5000, input_fn=lambda _: next(inputs), output_fn=lambda _: None)
@@ -1429,7 +1517,7 @@ class RunSetupOperatorTests(unittest.TestCase):
                 from types import SimpleNamespace
                 return SimpleNamespace(focal_length_mm=20.0, item_id="901", local_path=jpg)
             # Geometrically invalid coordinates are rejected before confirmation.
-            inputs = iter(["READY", "60 5 10 40", "10 5 60 40", "y"])
+            inputs = iter(["y", "60 5 10 40", "10 5 60 40", "y"])
             cam = self._make_cam()
             with mock.patch.object(lumix_setup, "acquire_setup_jpeg", side_effect=fake_acquire):
                 payload = run_setup(cam, ws, white_balance_kelvin=5000, input_fn=lambda _: next(inputs), output_fn=lambda _: None)
@@ -1444,7 +1532,7 @@ class RunSetupOperatorTests(unittest.TestCase):
                 _make_jpeg(jpg, w=100, h=80)
                 from types import SimpleNamespace
                 return SimpleNamespace(focal_length_mm=20.0, item_id="901", local_path=jpg)
-            inputs = iter(["READY", "10 5 60 40", "n", "10 5 60 40", "yes"])
+            inputs = iter(["y", "10 5 60 40", "n", "10 5 60 40", "yes"])
             cam = self._make_cam()
             with mock.patch.object(lumix_setup, "acquire_setup_jpeg", side_effect=fake_acquire):
                 payload = run_setup(cam, ws, white_balance_kelvin=5000, input_fn=lambda _: next(inputs), output_fn=lambda _: None)
@@ -1460,7 +1548,7 @@ class RunSetupOperatorTests(unittest.TestCase):
                 _make_jpeg(jpg, w=123, h=77)
                 from types import SimpleNamespace
                 return SimpleNamespace(focal_length_mm=20.0, item_id="901", local_path=jpg)
-            inputs = iter(["READY", "0 0 123 77", "y"])
+            inputs = iter(["y", "0 0 123 77", "y"])
             cam = self._make_cam()
             with mock.patch.object(lumix_setup, "acquire_setup_jpeg", side_effect=fake_acquire):
                 payload = run_setup(cam, ws, white_balance_kelvin=5000, input_fn=lambda _: next(inputs), output_fn=lambda _: None)
@@ -1482,7 +1570,7 @@ class RunSetupOperatorTests(unittest.TestCase):
                 captured["focal"] = focal_length_mm
                 captured["wb"] = white_balance_kelvin
                 return orig_finalize(workspace, focal_length_mm=focal_length_mm, white_balance_kelvin=white_balance_kelvin, roi=roi)
-            inputs = iter(["READY", "10 5 60 40", "y"])
+            inputs = iter(["y", "10 5 60 40", "y"])
             cam = self._make_cam()
             with mock.patch.object(lumix_setup, "acquire_setup_jpeg", side_effect=fake_acquire), \
                  mock.patch.object(lumix_setup, "finalize_setup_workspace", side_effect=spy_finalize):
@@ -1505,7 +1593,7 @@ class RunSetupOperatorTests(unittest.TestCase):
             def spy_finalize(workspace, focal_length_mm, white_balance_kelvin, roi):
                 captured["wb"] = white_balance_kelvin
                 return orig_finalize(workspace, focal_length_mm=focal_length_mm, white_balance_kelvin=white_balance_kelvin, roi=roi)
-            inputs = iter(["READY", "10 5 60 40", "y"])
+            inputs = iter(["y", "10 5 60 40", "y"])
             cam = self._make_cam()
             with mock.patch.object(lumix_setup, "acquire_setup_jpeg", side_effect=fake_acquire), \
                  mock.patch.object(lumix_setup, "finalize_setup_workspace", side_effect=spy_finalize):
@@ -1526,7 +1614,7 @@ class RealFinalizationIntegrationTests(unittest.TestCase):
                 from types import SimpleNamespace
                 return SimpleNamespace(focal_length_mm=20.0, item_id="901", local_path=jpg)
             # need to prepare workspace before run_setup? run_setup will do acquire which prepares
-            inputs = iter(["READY", "10 5 60 40", "y"])
+            inputs = iter(["y", "10 5 60 40", "y"])
             cam = mock.MagicMock()
             with mock.patch.object(lumix_setup, "acquire_setup_jpeg", side_effect=fake_acquire):
                 before_jpg_bytes = None

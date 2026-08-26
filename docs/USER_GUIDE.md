@@ -208,14 +208,14 @@ Setup checklist:
 - physical focus selector on MF
 - zoom/framing adjusted manually
 - do not move zoom/focus after confirmation
-Enter READY to start:
+Is the setup ready to start? [y/N]:
 ```
 
-Do not type `READY` until the physical scene is actually ready.
+Answer `y` or `yes` only when the physical scene is actually ready. Answer `n` or `no`, or press Enter, to abort. The default is no.
 
 The checklist is important because later stages assume that the setup geometry is stable. The software can read many camera settings, but it cannot know whether the tripod moved or whether the sample is physically in the wrong plane.
 
-### 4.3 What happens after `READY`
+### 4.3 What happens after confirmation
 
 The setup workflow performs the camera-side preparation required for the retained setup image. In particular it ensures RAW+JPEG capture, applies and verifies the requested Kelvin white balance, performs the setup focus action, captures the setup image, downloads the retained JPEG, and reads its focal length.
 
@@ -678,16 +678,10 @@ If the experiment has no reference yet, `start` asks:
 
 ```text
 place X-Rite/reference target in final sample plane, illumination ON, keep framing/zoom/focus unchanged
-Enter REFERENCE READY to capture X-Rite:
+Is the reference target ready for capture? [y/N]:
 ```
 
-Type exactly:
-
-```text
-REFERENCE READY
-```
-
-only after the reference is in the final sample plane.
+Answer `y` or `yes` only after the reference is in the final sample plane. Answer `n` or `no`, or press Enter, to abort. The default is no.
 
 The reference is acquired with the selected experimental exposure settings and stored separately under:
 
@@ -703,16 +697,10 @@ After the reference is complete, the program asks you to remove the target and p
 
 ```text
 reference complete: remove X-Rite, place experimental samples, do not move camera/zoom, keep MF, do not refocus, do not change exposure/WB
-Enter SAMPLES READY to continue:
+Are the experimental samples ready? [y/N]:
 ```
 
-Type:
-
-```text
-SAMPLES READY
-```
-
-only when the samples are correctly positioned.
+Answer `y` or `yes` only when the samples are correctly positioned. Answer `n` or `no`, or press Enter, to abort. The default is no.
 
 Immediately after this confirmation, the program verifies the camera settings and materializes the definitive time-series plan.
 
@@ -1295,7 +1283,7 @@ uv run python tools/lumix_acquire.py start \
     --step-minutes 5
 ```
 
-Capture the reference when prompted, replace it with the samples, and type `SAMPLES READY` only when the scene is final.
+Answer `y` to capture the reference when prompted, replace it with the samples, and answer `y` at the samples prompt only when the scene is final.
 
 After acquisition, inspect status:
 

@@ -650,6 +650,17 @@ def acquire_reference(
     return destination
 
 
+def _confirm_yes_no(question, *, input_fn=input, output_fn=print) -> bool:
+    """Return the operator's explicit yes/no choice, defaulting to no."""
+    while True:
+        answer = input_fn(question).strip().lower()
+        if answer in ("y", "yes"):
+            return True
+        if answer in ("", "n", "no"):
+            return False
+        output_fn("Please answer y or n.")
+
+
 def run_start(
     camera,
     *,
@@ -684,8 +695,15 @@ def run_start(
 
     if existing_reference is None:
         display("place X-Rite/reference target in final sample plane, illumination ON, keep framing/zoom/focus unchanged")
-        ans = prompt("Enter REFERENCE READY to capture X-Rite: ").strip()
-        if ans.lower() != "reference ready":
+        try:
+            reference_confirmed = _confirm_yes_no(
+                "Is the reference target ready for capture? [y/N]: ",
+                input_fn=prompt,
+                output_fn=display,
+            )
+        except EOFError as exc:
+            raise RuntimeError("reference acquisition aborted by operator") from exc
+        if not reference_confirmed:
             raise RuntimeError("reference acquisition aborted by operator")
         ref_path = acquire_reference(
             camera,
@@ -704,8 +722,11 @@ def run_start(
     validate_experiment(root)
 
     display("reference complete: remove X-Rite, place experimental samples, do not move camera/zoom, keep MF, do not refocus, do not change exposure/WB")
-    ans = prompt("Enter SAMPLES READY to continue: ").strip()
-    if ans.lower() != "samples ready":
+    if not _confirm_yes_no(
+        "Are the experimental samples ready? [y/N]: ",
+        input_fn=prompt,
+        output_fn=display,
+    ):
         raise RuntimeError("series start aborted by operator")
 
     manifest = read_manifest(root)

@@ -517,6 +517,17 @@ def acquire_setup_jpeg(
         raise
 
 
+def _confirm_yes_no(question, *, input_fn=input, output_fn=print) -> bool:
+    """Return the operator's explicit yes/no choice, defaulting to no."""
+    while True:
+        answer = input_fn(question).strip().lower()
+        if answer in ("y", "yes"):
+            return True
+        if answer in ("", "n", "no"):
+            return False
+        output_fn("Please answer y or n.")
+
+
 def run_setup(
     camera: LumixCamera,
     workspace: Path,
@@ -541,10 +552,14 @@ def run_setup(
     output_fn("- zoom/framing adjusted manually")
     output_fn("- do not move zoom/focus after confirmation")
     try:
-        ans = input_fn("Enter READY to start: ").strip()
+        confirmed = _confirm_yes_no(
+            "Is the setup ready to start? [y/N]: ",
+            input_fn=input_fn,
+            output_fn=output_fn,
+        )
     except EOFError as exc:
         raise RuntimeError("setup aborted by operator") from exc
-    if ans.lower() != "ready":
+    if not confirmed:
         raise RuntimeError("setup aborted by operator")
 
     measurement = acquire_setup_jpeg(
